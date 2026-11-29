@@ -237,18 +237,23 @@ fn declination(day_of_year: f32) -> f32 {
 /// east -x.
 /// Where the light comes from over day `day_of_year`, every `step` hours from midnight, towards
 /// it: the sun while it is up, the moon once the sun is well down, as [`Day::lighting`] turns from
-/// one to the other; times when neither is above the horizon are left out. For the sun's shadows
-/// baked (`fyrox_gfx::BakedSun`).
+/// one to the other; times when neither is [`LOWEST_BAKED`] degrees above the horizon are left
+/// out. For the sun's shadows baked (`fyrox_gfx::BakedSun`).
 pub fn light_path(day_of_year: f32, step: f32) -> Vec<[f32; 3]> {
     let steps = (24.0 / step).round() as usize;
     (0..steps)
         .filter_map(|i| {
             let sun = toward_sun(i as f32 * step, day_of_year);
             let toward = if sun.y.asin().to_degrees() > -6.0 { sun } else { -sun };
-            (toward.y > 0.02).then(|| [toward.x, toward.y, toward.z])
+            (toward.y > LOWEST_BAKED.to_radians().sin()).then(|| [toward.x, toward.y, toward.z])
         })
         .collect()
 }
+
+/// How high the light has to be, in degrees, for its shadows to be baked: lower, it is too faint
+/// to cast one worth the baking, and a map of rays across the whole forest sideways costs the
+/// most of any. The light lower than that is shadowed from the lowest map baked.
+const LOWEST_BAKED: f32 = 5.0;
 
 fn toward_sun(hour: f32, day_of_year: f32) -> Vector3<f32> {
     let latitude = LATITUDE.to_radians();
@@ -290,7 +295,7 @@ mod tests {
     fn the_light_path_is_the_sun_by_day_and_the_moon_by_night_all_above_the_horizon() {
         // 18 October, every half hour.
         let path = light_path(291.0, 0.5);
-        assert!(path.iter().all(|d| d[1] > 0.02), "a direction under the horizon");
+        assert!(path.iter().all(|d| d[1] > LOWEST_BAKED.to_radians().sin()), "a direction too low");
         // The sun's, highest at noon, and the moon's, highest at midnight, both baked.
         let noon = toward_sun(12.0, 291.0);
         let midnight = -toward_sun(0.0, 291.0);
@@ -300,7 +305,7 @@ mod tests {
                 "the light at {what}"
             );
         }
-        assert!(path.len() > 30 && path.len() < 48, "{} directions", path.len());
+        assert!(path.len() > 25 && path.len() < 48, "{} directions", path.len());
     }
 
     #[test]
