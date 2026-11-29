@@ -60,6 +60,10 @@ const STEP_HOURS: f32 = 0.25;
 /// triangles - on the ground's own grid, the snow cost some four frames a second - and still
 /// lying over it, the ground under the snow being gentle where snow lies.
 const SPACING: f32 = 1.0;
+/// How many times finer the grid is by the water, a side of a cell: the shelves and splash gaps
+/// there change over a few centimeters to a few tens (plant_life a43fea9), which a meter's grid
+/// cuts into jags.
+const FINE: usize = 4;
 const SQUARE: f32 = crate::terrain::CHUNK / 2.0;
 /// How finely the branches' snow follows the hours: every tree's mesh is given its kind's snow
 /// anew each time, which the renderer places again, so not often; on a branch, a few centimeters
@@ -86,7 +90,25 @@ pub fn settled_depth(readiness: f32, thickness: f32, hours: f32) -> f32 {
 
 /// The floor at `x`, `z`, where the ground's normal is `normal`: how ready, the height snow
 /// starts from, and how deep it settles. As plant_life's `apply_ground` (its y is z here).
+#[cfg(test)]
 pub fn floor_at(terrain: &Terrain, x: f32, z: f32, normal: Vector3<f32>) -> (f32, f32, f32) {
+    let (readiness, base, thickness, _) = floor_by_water(terrain, x, z, normal);
+    (readiness, base, thickness)
+}
+
+/// The snow's point on the floor at `x`, `z`, and whether it is by the water - in it, or within
+/// its splash - where the snow changes over centimeters.
+fn floor_point(terrain: &Terrain, x: f32, z: f32) -> (Point, bool) {
+    let e = SPACING;
+    let dx = terrain.height(x + e, z) - terrain.height(x - e, z);
+    let dz = terrain.height(x, z + e) - terrain.height(x, z - e);
+    let normal = Vector3::new(-dx, 2.0 * e, -dz).normalize();
+    let (readiness, base, thickness, by_water) = floor_by_water(terrain, x, z, normal);
+    (Point { position: Vector3::new(x, base, z), normal, readiness, thickness, wind: Vec::new() }, by_water)
+}
+
+/// [`floor_at`], and whether `x`, `z` is by the water.
+fn floor_by_water(terrain: &Terrain, x: f32, z: f32, normal: Vector3<f32>) -> (f32, f32, f32, bool) {
     let ground = terrain.height(x, z);
     let water = terrain.water_depth(x, z);
     let y = z;
@@ -103,7 +125,7 @@ pub fn floor_at(terrain: &Terrain, x: f32, z: f32, normal: Vector3<f32>) -> (f32
         let shelf_reach = 0.12 + 0.24 * shelter;
         let shore = if water < shelf_depth { shore_distance(terrain, x, z, true, shelf_reach) } else { shelf_reach };
         let shelf = (1.0 - shore / shelf_reach) * (1.0 - water / shelf_depth).max(0.0);
-        return (0.24 * shelf, ground + water + 0.003, 0.025 * shelf);
+        return (0.24 * shelf, ground + water + 0.003, 0.025 * shelf, true);
     }
     // Splashed and thin by the water, blending to the dry floor's depth inland.
     let splash_reach = 0.43 + 0.42 * (1.0 - shelter);
@@ -117,6 +139,7 @@ pub fn floor_at(terrain: &Terrain, x: f32, z: f32, normal: Vector3<f32>) -> (f32
         wet_readiness + (dry_readiness - wet_readiness) * blend,
         ground + 0.012,
         rim + (inland_depth - rim) * blend,
+        inland < 1.0,
     )
 }
 
@@ -296,36 +319,114 @@ impl Snow {
         let count = (2.0 * half / SQUARE).ceil() as i32;
         let cells = (SQUARE / SPACING).round() as usize;
         let across = cells + 1;
-        let mut squares = Vec::new();
-        for sx in 0..count {
-            for sz in 0..count {
-                let origin = Vector2::new(-half + sx as f32 * SQUARE, -half + sz as f32 * SQUARE);
-                let mut points = Vec::with_capacity(across * across);
-                for j in 0..across {
-                    for i in 0..across {
-                        let x = origin.x + i as f32 * SPACING;
-                        let z = origin.y + j as f32 * SPACING;
-                        let e = SPACING;
-                        let dx = terrain.height(x + e, z) - terrain.height(x - e, z);
-                        let dz = terrain.height(x, z + e) - terrain.height(x, z - e);
-                        let normal = Vector3::new(-dx, 2.0 * e, -dz).normalize();
-                        let (readiness, base, thickness) = floor_at(terrain, x, z, normal);
-                        points.push(Point { position: Vector3::new(x, base, z), normal, readiness, thickness, wind: Vec::new() });
-                    }
+        // Every corner of the whole floor's grid first, whether by the water or not, on as many
+        // threads as there are, as is each square after.
+        let side = count as usize * cells + 1;
+        let threads = std::thread::available_parallelism().map_or(4, |n| n.get());
+        let corner_at = |gi: usize, gj: usize| floor_point(terrain, -half + gi as f32 * SPACING, -half + gj as f32 * SPACING);
+        let corners: Vec<(Point, bool)> = std::thread::scope(|scope| {
+            let rows_each = side.div_ceil(threads);
+            let jobs: Vec<_> = (0..side)
+                .step_by(rows_each)
+                .map(|from| {
+                    scope.spawn(move || {
+                        (from..(from + rows_each).min(side))
+                            .flat_map(|gj| (0..side).map(move |gi| corner_at(gi, gj)))
+                            .collect::<Vec<_>>()
+                    })
+                })
+                .collect();
+            jobs.into_iter().flat_map(|job| job.join().expect("the snow's corners")).collect()
+        });
+        let cell_count = side - 1;
+        // A cell by the water is made finer (see FINE), and so are the cells round it, so that
+        // where fine meets coarse the snow changes slowly.
+        let by_water = |ci: usize, cj: usize| {
+            [(0, 0), (1, 0), (0, 1), (1, 1)].iter().any(|&(di, dj)| corners[(cj + dj) * side + ci + di].1)
+        };
+        let fine: Vec<bool> = (0..cell_count * cell_count)
+            .map(|c| {
+                let (ci, cj) = (c % cell_count, c / cell_count);
+                (ci.saturating_sub(1)..=(ci + 1).min(cell_count - 1))
+                    .any(|i| (cj.saturating_sub(1)..=(cj + 1).min(cell_count - 1)).any(|j| by_water(i, j)))
+            })
+            .collect();
+        let is_fine = |ci: isize, cj: isize| {
+            ci >= 0 && cj >= 0 && (ci as usize) < cell_count && (cj as usize) < cell_count && fine[cj as usize * cell_count + ci as usize]
+        };
+        let make_square = |sx: usize, sz: usize| {
+            // The square's coarse grid first, as `depth_at` reads it; the fine cells' points after.
+            let mut points = Vec::with_capacity(across * across);
+            for j in 0..across {
+                for i in 0..across {
+                    points.push(corners[(sz * cells + j) * side + sx * cells + i].0.clone());
                 }
-                let mut triangles = Vec::with_capacity(cells * cells * 2);
-                for j in 0..cells {
-                    for i in 0..cells {
-                        let a = (j * across + i) as u32;
+            }
+            let mut triangles = Vec::with_capacity(cells * cells * 2);
+            for j in 0..cells {
+                for i in 0..cells {
+                    let a = (j * across + i) as u32;
+                    let (ci, cj) = ((sx * cells + i) as isize, (sz * cells + j) as isize);
+                    if !is_fine(ci, cj) {
                         let (b, c, d) = (a + 1, a + across as u32, a + across as u32 + 1);
                         // Wound to face up, as the ground's.
                         triangles.push([a, c, b]);
                         triangles.push([b, c, d]);
+                        continue;
+                    }
+                    // A fine cell: its own points, FINE to a side. Along an edge it shares with a
+                    // coarse cell, its points lie on the coarse cell's edge, so no crack opens.
+                    let corner = |di: usize, dj: usize| &corners[(cj as usize + dj) * side + ci as usize + di].0;
+                    let first = points.len() as u32;
+                    for b in 0..=FINE {
+                        for a in 0..=FINE {
+                            let (u, v) = (a as f32 / FINE as f32, b as f32 / FINE as f32);
+                            let along = |from: &Point, to: &Point, t: f32| from.lerp(to, t);
+                            let point = if (a == 0 || a == FINE) && (b == 0 || b == FINE) {
+                                corner(a / FINE, b / FINE).clone()
+                            } else if b == 0 && !is_fine(ci, cj - 1) {
+                                along(corner(0, 0), corner(1, 0), u)
+                            } else if b == FINE && !is_fine(ci, cj + 1) {
+                                along(corner(0, 1), corner(1, 1), u)
+                            } else if a == 0 && !is_fine(ci - 1, cj) {
+                                along(corner(0, 0), corner(0, 1), v)
+                            } else if a == FINE && !is_fine(ci + 1, cj) {
+                                along(corner(1, 0), corner(1, 1), v)
+                            } else {
+                                let x = -half + (ci as f32 + u) * SPACING;
+                                let z = -half + (cj as f32 + v) * SPACING;
+                                floor_point(terrain, x, z).0
+                            };
+                            points.push(point);
+                        }
+                    }
+                    let row = (FINE + 1) as u32;
+                    for b in 0..FINE as u32 {
+                        for a in 0..FINE as u32 {
+                            let p = first + b * row + a;
+                            triangles.push([p, p + row, p + 1]);
+                            triangles.push([p + 1, p + row, p + row + 1]);
+                        }
                     }
                 }
-                squares.push(Square { points, triangles, node: Handle::NONE, data: None });
             }
-        }
+            Square { points, triangles, node: Handle::NONE, data: None }
+        };
+        let count = count as usize;
+        let squares: Vec<Square> = std::thread::scope(|scope| {
+            let make_square = &make_square;
+            let jobs: Vec<_> = (0..threads)
+                .map(|t| {
+                    scope.spawn(move || {
+                        (t..count * count).step_by(threads).map(|s| (s, make_square(s / count, s % count))).collect::<Vec<_>>()
+                    })
+                })
+                .collect();
+            let mut made: Vec<(usize, Square)> =
+                jobs.into_iter().flat_map(|job| job.join().expect("the snow's squares")).collect();
+            made.sort_by_key(|(s, _)| *s);
+            made.into_iter().map(|(_, square)| square).collect()
+        });
         let branches: Vec<Branches> = trees.iter().filter_map(|&(path, model)| branches_of(path, model)).collect();
         Log::info(format!(
             "Snow: laid out over the floor in {} squares and on the branches of {} kinds of tree, in {:.2} s",

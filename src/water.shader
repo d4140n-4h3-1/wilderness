@@ -225,8 +225,9 @@
                 }
 
                 // The rings' slope at `p` (world x and z), as the bump node makes it of plant_life's
-                // ring height times its fade, at a Distance of 0.0028.
-                fn rainSlope(p: vec2f, clock: f32) -> vec2f {
+                // ring height times its fade, at a Distance of 0.0028. Wilderness: a ring `width`
+                // cells wide, plant_life's 0.044 up close and wider where a pixel is (see below).
+                fn rainSlope(p: vec2f, clock: f32, width: f32) -> vec2f {
                     let scaled = p / RAIN_CELL;
                     let base = floor(scaled);
                     var nearest = 8.0;
@@ -246,11 +247,11 @@
                         }
                     }
                     let age = fract(clock + phase);
-                    let wave = (nearest - 0.40 * age) / 0.044;
+                    let wave = (nearest - 0.40 * age) / width;
                     let envelope = exp(-wave * wave);
                     let fade = min(age * 10.0, 1.0) * (1.0 - age);
                     // d(ring)/d(distance), in cells, then per meter.
-                    let rise = envelope * (-2.0 * wave * cos(2.5 * wave) - 2.5 * sin(2.5 * wave)) / 0.044;
+                    let rise = envelope * (-2.0 * wave * cos(2.5 * wave) - 2.5 * sin(2.5 * wave)) / width;
                     let outward = -toPoint / max(nearest, 0.0001);
                     return 0.0028 * fade * rise / RAIN_CELL * outward;
                 }
@@ -395,10 +396,9 @@
                     let channelNormal = normalize(mix(upward, tangentNormal, 0.72)
                         + vec3f(-capillary.x, 0.0, -capillary.y));
 
-                    // How finely rain's rings can show here (see below): taken before any pixel
+                    // How wide a pixel is here, in rain's cells (see below): taken before any pixel
                     // returns, as derivatives must be.
-                    let rainDetail = 1.0 - smoothstep(0.35, 1.4, fwidth(worldPosition.x / RAIN_CELL / 0.044)
-                        + fwidth(worldPosition.z / RAIN_CELL / 0.044));
+                    let rainPixel = length(fwidth(worldPosition.xz)) / RAIN_CELL;
                     if (contact < 0.001) {
                         return vec4f(0.0);
                     }
@@ -458,14 +458,14 @@
                         normal = normalize(normal - vec3f(contactSlope.x, 0.0, contactSlope.y));
                     }
                     // Rain's impact rings, over the current, projected flat so that a channel's
-                    // slope does not skew them (plant_life a43fea9). Wilderness: faded where a ring
-                    // is finer than a pixel, which a still render's samples average away.
-                    if (properties.rainRipples > 0.001) {
-                        if (rainDetail > 0.0) {
-                            let rain = rainSlope(worldPosition.xz, properties.rainClock)
-                                * properties.rainRipples * rainDetail;
-                            normal = normalize(normal - vec3f(rain.x, 0.0, rain.y));
-                        }
+                    // slope does not skew them (plant_life a43fea9). Wilderness: a ring 1.4 cm
+                    // wide is a pixel's width a few meters off, and flickers or vanishes there;
+                    // so a ring is drawn at least a pixel and a half wide, as gently as it is
+                    // widened, and goes on showing.
+                    if (properties.rainRipples > 0.001 && eyeDistance < 40.0) {
+                        let rain = rainSlope(worldPosition.xz, properties.rainClock,
+                            max(0.044, 1.5 * rainPixel)) * properties.rainRipples;
+                        normal = normalize(normal - vec3f(rain.x, 0.0, rain.y));
                     }
                     let grazing = 1.0 - clamp(dot(normal, viewDir), 0.0, 1.0);
                     let grazing2 = grazing * grazing;
