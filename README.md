@@ -68,7 +68,7 @@ Set through environment variables, e.g. `WILDERNESS_SEED=7 WILDERNESS_WEATHER=sn
 
 | Variable | Effect |
 | --- | --- |
-| `WILDERNESS_SEED=<n>` | Grow a different world (default 143) |
+| `WILDERNESS_SEED=<n>` | Grow a different world (default 299) |
 | `WILDERNESS_FULLSCREEN=1` | Fill the screen (windowed by default) |
 | `WILDERNESS_SPAWN=<x>,<z>` | Start at this point, in meters |
 | `WILDERNESS_VIEW=<yaw>,<pitch>` | Start with the view turned so, in degrees |
