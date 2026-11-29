@@ -60,11 +60,11 @@ use fyrox::{graph::SceneGraph, material::MaterialResourceExtension};
 
 /// Which forest grows, unless WILDERNESS_SEED says otherwise: the start in the open, under the sky
 /// to see the rain and snow come down and the snow build up, a few trees round it; the river by
-/// it, a stream 15 m off and a pond 24 m, with their bank grasses; ten birches, oaks and rowans
-/// within 30 m to turn with the seasons, sixteen alders and willows along the water within 60 m,
-/// and five spruces, pines and firs within 20 m for the snow to lie on. (Seeds 67, 28, 18 and 6
+/// it, a stream 12 m off and a pond 21 m, with their bank grasses; fifteen birches, oaks and rowans
+/// within 30 m to turn with the seasons, ten alders and willows along the water within 60 m, and
+/// five spruces, pines and firs within 20 m for the snow to lie on. (Seeds 143, 67, 28, 18 and 6
 /// are still there with WILDERNESS_SEED.)
-pub const SEED: u64 = 143;
+pub const SEED: u64 = 299;
 /// Light from the sky on the side of things the sun is not on.
 const AMBIENT: Color = Color::opaque(128, 136, 146);
 /// The sun: warm, in the afternoon.
