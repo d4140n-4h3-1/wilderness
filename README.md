@@ -117,3 +117,7 @@ Models, materials and environment presets come from the companion **plant_life**
 Shallow-water footstep sounds are edited from
 [Wading in Shallow Water by ryansitz](https://freesound.org/people/ryansitz/sounds/342932/)
 (CC0 1.0); see `data/audio/water-footsteps-sources.md`.
+
+## License
+
+[MIT](LICENSE). Third-party audio keeps its own license (see Credits).

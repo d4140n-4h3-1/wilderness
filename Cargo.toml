@@ -3,6 +3,7 @@ name = "wilderness"
 version = "0.1.0"
 edition = "2024"
 description = "A first-person walk through a wild forest, on the Hydroxus engine."
+license = "MIT"
 
 # A workspace of its own: Cargo features add up across a workspace, and the engine picks OpenGL
 # whenever anything enables it.
