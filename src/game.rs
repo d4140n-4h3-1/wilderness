@@ -674,6 +674,7 @@ impl Plugin for Wilderness {
             night: lit.as_ref().map_or(0.0, |lit| lit.stars),
             star_turn: lit.as_ref().map_or(0.0, |lit| lit.star_turn),
             lamps: crate::water::lamps_near(&scene.graph, eye),
+            rain: if self.weather_now() == crate::weather::Kind::Rain { 1.0 } else { 0.0 },
         };
         self.water.update(scene, &lights, eye, wading, ctx.dt);
         // The snow building up as it snows, and melting after; its places laid out the first time

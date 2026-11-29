@@ -105,6 +105,9 @@ const EPSILON: f32 = 1.0e-6;
 const ON_SEAM: f32 = 1.0e-3;
 /// How long the flow's clock runs before starting over, in seconds: a whole number of the
 /// shader's flow cycles (1.6 s), so starting over does not show.
+/// How long each of rain's impact rings takes to spread and fade, in seconds: plant_life's clock,
+/// `(frame - 1) / 19`, at Blender's 24 frames a second (a43fea9).
+const RAIN_PERIOD: f32 = 19.0 / 24.0;
 const FLOW_CLOCK: f32 = 1.6 * 500.0;
 
 /// How many of the scene's lights the water glints with: those nearest the eye.
@@ -178,6 +181,8 @@ pub struct Lights {
     pub night: f32,
     pub star_turn: f32,
     pub lamps: Vec<Lamp>,
+    /// Whether it is raining, from 0 to 1: rain's impact rings on the water.
+    pub rain: f32,
 }
 
 /// One water surface in the scene.
@@ -258,6 +263,8 @@ pub struct Water {
     ribbons: Vec<Ribbon>,
     elapsed: f32,
     rings: f32,
+    /// Where rain's impact rings are in their cycle, from 0 to 1.
+    rain_clock: f32,
     /// Each channel's water surface, as laid and joined, triangle by triangle: its corners,
     /// and their flow coordinates (meters downstream, and across) - for the bed's gravel.
     pub surfaces: Vec<Vec<([Vector3<f32>; 3], [Vector2<f32>; 3])>>,
@@ -338,7 +345,7 @@ impl Water {
         river.build(scene, terrain.channels[0].name, &river_material);
         ribbons.push(Ribbon::new(&river, river_material, RIVER_ROLL));
         surfaces.insert(0, river.corners());
-        Self { ribbons, elapsed: 0.0, rings: 0.0, surfaces }
+        Self { ribbons, elapsed: 0.0, rings: 0.0, rain_clock: 0.0, surfaces }
     }
 
     /// Notes which of the things lying within `bounds` (each one's least corner and most) stand
@@ -358,6 +365,7 @@ impl Water {
     pub fn update(&mut self, scene: &Scene, lights: &Lights, eye: Vector3<f32>, wading: (Vector3<f32>, Vector3<f32>), dt: f32) {
         self.elapsed = (self.elapsed + dt) % FLOW_CLOCK;
         self.rings = (self.rings + dt * CONTACT_RINGS).rem_euclid(1.0);
+        self.rain_clock = (self.rain_clock + dt / RAIN_PERIOD).rem_euclid(1.0);
         let linear = |c: Color| {
             let c = c.srgb_to_linear_f32();
             Vector3::new(c.x, c.y, c.z)
@@ -380,6 +388,8 @@ impl Water {
             material.set_property("obstacles", contacts.into_iter().map(|(_, c)| c).collect::<Vec<_>>());
             material.set_property("flowPhase", (self.elapsed * ribbon.roll).rem_euclid(1.0));
             material.set_property("flowTime", self.elapsed);
+            material.set_property("rainRipples", lights.rain);
+            material.set_property("rainClock", self.rain_clock);
             material.set_property("confluencePhase", shared);
             material.set_property("sunDirection", lights.toward_sun);
             material.set_property("moonDirection", lights.toward_moon);

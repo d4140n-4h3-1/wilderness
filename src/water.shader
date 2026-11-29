@@ -26,6 +26,8 @@
                 (name: "sunDirection", kind: Vector3(value: (-0.4234, 0.7460, -0.5141))),
                 (name: "foamStrength", kind: Float(value: 0.72)),
                 (name: "waveStrength", kind: Float(value: 1.0)),
+                (name: "rainRipples", kind: Float(value: 0.0)),
+                (name: "rainClock", kind: Float(value: 0.0)),
                 (name: "sceneColorWeight", kind: Float(value: 0.0)),
                 (name: "reflectionWeight", kind: Float(value: 0.0)),
                 (name: "confluencePhase", kind: Float(value: 0.0)),
@@ -206,6 +208,52 @@
                 const FULL_STRETCH: f32 = 2.0;
                 // Wilderness: how much of the light a wet bed sends back, against a dry one's.
                 const WET_BED: vec3f = vec3f(0.58, 0.66, 0.62);
+                // Rain's impact rings (plant_life a43fea9, `animate_rain_water`): one drop to each
+                // cell of a 2D Voronoi of 0.32 m cells, randomness 0.64.
+                const RAIN_CELL: f32 = 0.32;
+                const RAIN_RANDOMNESS: f32 = 0.64;
+
+                // Wilderness: a cell's random point and phase, as Blender's Voronoi gives each cell
+                // its own (its hash is not Blender's, so the drops fall elsewhere, as randomly).
+                fn rainHash(cell: vec2f) -> vec3f {
+                    var v = vec3u(vec3i(i32(cell.x), i32(cell.y), 7919));
+                    v = v * 1664525u + 1013904223u;
+                    v.x += v.y * v.z; v.y += v.z * v.x; v.z += v.x * v.y;
+                    v ^= v >> vec3u(16u);
+                    v.x += v.y * v.z; v.y += v.z * v.x; v.z += v.x * v.y;
+                    return vec3f(v) * (1.0 / 4294967295.0);
+                }
+
+                // The rings' slope at `p` (world x and z), as the bump node makes it of plant_life's
+                // ring height times its fade, at a Distance of 0.0028.
+                fn rainSlope(p: vec2f, clock: f32) -> vec2f {
+                    let scaled = p / RAIN_CELL;
+                    let base = floor(scaled);
+                    var nearest = 8.0;
+                    var toPoint = vec2f(0.0);
+                    var phase = 0.0;
+                    for (var j = -1; j <= 1; j += 1) {
+                        for (var i = -1; i <= 1; i += 1) {
+                            let cell = base + vec2f(f32(i), f32(j));
+                            let random = rainHash(cell);
+                            let delta = cell + random.xy * RAIN_RANDOMNESS - scaled;
+                            let d = length(delta);
+                            if (d < nearest) {
+                                nearest = d;
+                                toPoint = delta;
+                                phase = random.z;
+                            }
+                        }
+                    }
+                    let age = fract(clock + phase);
+                    let wave = (nearest - 0.40 * age) / 0.044;
+                    let envelope = exp(-wave * wave);
+                    let fade = min(age * 10.0, 1.0) * (1.0 - age);
+                    // d(ring)/d(distance), in cells, then per meter.
+                    let rise = envelope * (-2.0 * wave * cos(2.5 * wave) - 2.5 * sin(2.5 * wave)) / 0.044;
+                    let outward = -toPoint / max(nearest, 0.0001);
+                    return 0.0028 * fade * rise / RAIN_CELL * outward;
+                }
 
                 struct Waves {
                     roll: f32,
@@ -347,6 +395,10 @@
                     let channelNormal = normalize(mix(upward, tangentNormal, 0.72)
                         + vec3f(-capillary.x, 0.0, -capillary.y));
 
+                    // How finely rain's rings can show here (see below): taken before any pixel
+                    // returns, as derivatives must be.
+                    let rainDetail = 1.0 - smoothstep(0.35, 1.4, fwidth(worldPosition.x / RAIN_CELL / 0.044)
+                        + fwidth(worldPosition.z / RAIN_CELL / 0.044));
                     if (contact < 0.001) {
                         return vec4f(0.0);
                     }
@@ -404,6 +456,16 @@
                     }
                     if (dot(contactSlope, contactSlope) > 0.0) {
                         normal = normalize(normal - vec3f(contactSlope.x, 0.0, contactSlope.y));
+                    }
+                    // Rain's impact rings, over the current, projected flat so that a channel's
+                    // slope does not skew them (plant_life a43fea9). Wilderness: faded where a ring
+                    // is finer than a pixel, which a still render's samples average away.
+                    if (properties.rainRipples > 0.001) {
+                        if (rainDetail > 0.0) {
+                            let rain = rainSlope(worldPosition.xz, properties.rainClock)
+                                * properties.rainRipples * rainDetail;
+                            normal = normalize(normal - vec3f(rain.x, 0.0, rain.y));
+                        }
                     }
                     let grazing = 1.0 - clamp(dot(normal, viewDir), 0.0, 1.0);
                     let grazing2 = grazing * grazing;
