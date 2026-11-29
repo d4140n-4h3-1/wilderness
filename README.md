@@ -26,9 +26,10 @@ you walk.
   stars and the Milky Way; leaves come out, turn and fall, flowers bloom only in season.
 - **Weather** – clear, rain or snow (after plant_life's Birch Glade presets); snow builds up on
   the ground and branches as it falls and melts once it stops.
-- **Lighting** – ray-traced soft shadows that see through gaps in the leaves, **Yoctite**
-  (Nanite-style virtualized geometry) and **Candelite** (Lumen-style global illumination), with
-  automatic fallbacks on hardware that can't run them.
+- **Lighting** – the sun's shadows baked for every half hour of the day, with the leaves as they
+  are, and ray traced near the player, where plants sway; soft shadows that see through gaps in
+  the leaves; **Yoctite** (Nanite-style virtualized geometry) and **Candelite** (Lumen-style
+  global illumination), with automatic fallbacks on hardware that can't run them.
 - **Lights in hand** – a flashlight and a lantern for the night.
 - **Sound** – footsteps on the forest floor and wading in water, spatial running water, and
   wind in the trees.
@@ -78,6 +79,7 @@ Set through environment variables, e.g. `WILDERNESS_SEED=7 WILDERNESS_WEATHER=sn
 | `WILDERNESS_WEATHER=clear\|rain\|snow` | Starting weather (default clear) |
 | `WILDERNESS_SNOW_HOURS=<0-24>` | Hours of snow already fallen when starting in snow (default 12) |
 | `WILDERNESS_RT=0` | Shadow maps instead of ray-traced shadows |
+| `WILDERNESS_BAKED=0` | Trace the sun's shadows everywhere, instead of baking them and tracing only near the player |
 | `WILDERNESS_HARD_SHADOWS=1` | Ray-traced shadows with sharp edges |
 | `WILDERNESS_CANDELITE=0` | Yoctite only, no global illumination |
 | `WILDERNESS_YOCTITE=0` | Neither Yoctite nor Candelite; the standard renderer draws |

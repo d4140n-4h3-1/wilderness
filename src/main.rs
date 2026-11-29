@@ -69,11 +69,13 @@ fn main() {
             named_objects: false,
         },
     );
-    let effects = graphics_effects();
+    // The light's path over the day, for its shadows baked, which the game keeps set.
+    let sun_path = fyrox_gfx::SunPath::default();
+    let effects = graphics_effects(&sun_path);
     // The field the grass grows on, for the game to say where once the land is made.
     let grass = effects.grass_field();
     executor.add_plugin(effects);
-    executor.add_plugin(game::Wilderness::default().with_grass(grass));
+    executor.add_plugin(game::Wilderness::default().with_grass(grass).with_sun_path(sun_path));
     executor.run()
 }
 
@@ -110,7 +112,7 @@ pub fn traced_shadows() -> bool {
 /// letting light through their gaps - in place of shadow maps; and anti-aliasing, which the
 /// fine edges of needles need. A graphics card without ray tracing falls back to shadow maps, as
 /// does WILDERNESS_RT=0.
-fn graphics_effects() -> fyrox_gfx::GraphicsEffects {
+fn graphics_effects(sun_path: &fyrox_gfx::SunPath) -> fyrox_gfx::GraphicsEffects {
     let mut effects = fyrox_gfx::GraphicsEffects::default().with_anti_aliasing(fyrox_gfx::AntiAliasing {
         fxaa: true,
         temporal: true,
@@ -161,6 +163,19 @@ fn graphics_effects() -> fyrox_gfx::GraphicsEffects {
             reach: 150.0,
             ..shadows
         });
+        // The sun's shadows baked over the whole world, every half hour of the day, and traced
+        // only near the player, where plants sway (unless WILDERNESS_BAKED=0: all traced).
+        if std::env::var("WILDERNESS_BAKED").as_deref() != Ok("0") {
+            let edge = crate::forest::HALF_EXTENT + crate::game::BORDER;
+            effects = effects.with_baked_sun(fyrox_gfx::BakedSun {
+                min: [-edge, -20.0, -edge],
+                max: [edge, 60.0, edge],
+                resolution: 2048,
+                near: 12.0,
+                band: 4.0,
+                path: sun_path.clone(),
+            });
+        }
     }
     if grass_grows() {
         effects = effects.with_grass(fyrox_gfx::GrassSettings::default());

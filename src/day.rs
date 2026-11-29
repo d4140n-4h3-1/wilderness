@@ -235,6 +235,21 @@ fn declination(day_of_year: f32) -> f32 {
 
 /// A unit vector toward the sun at an hour of a day of the year; the world's north is +z, its
 /// east -x.
+/// Where the light comes from over day `day_of_year`, every `step` hours from midnight, towards
+/// it: the sun while it is up, the moon once the sun is well down, as [`Day::lighting`] turns from
+/// one to the other; times when neither is above the horizon are left out. For the sun's shadows
+/// baked (`fyrox_gfx::BakedSun`).
+pub fn light_path(day_of_year: f32, step: f32) -> Vec<[f32; 3]> {
+    let steps = (24.0 / step).round() as usize;
+    (0..steps)
+        .filter_map(|i| {
+            let sun = toward_sun(i as f32 * step, day_of_year);
+            let toward = if sun.y.asin().to_degrees() > -6.0 { sun } else { -sun };
+            (toward.y > 0.02).then(|| [toward.x, toward.y, toward.z])
+        })
+        .collect()
+}
+
 fn toward_sun(hour: f32, day_of_year: f32) -> Vector3<f32> {
     let latitude = LATITUDE.to_radians();
     let declination = declination(day_of_year).to_radians();
@@ -270,6 +285,23 @@ fn by_elevation(table: &[(f32, Color)], elevation: f32) -> Color {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_light_path_is_the_sun_by_day_and_the_moon_by_night_all_above_the_horizon() {
+        // 18 October, every half hour.
+        let path = light_path(291.0, 0.5);
+        assert!(path.iter().all(|d| d[1] > 0.02), "a direction under the horizon");
+        // The sun's, highest at noon, and the moon's, highest at midnight, both baked.
+        let noon = toward_sun(12.0, 291.0);
+        let midnight = -toward_sun(0.0, 291.0);
+        for (what, want) in [("noon", noon), ("midnight", midnight)] {
+            assert!(
+                path.iter().any(|d| (Vector3::new(d[0], d[1], d[2]) - want).norm() < 1.0e-4),
+                "the light at {what}"
+            );
+        }
+        assert!(path.len() > 30 && path.len() < 48, "{} directions", path.len());
+    }
 
     #[test]
     fn sun_rises_in_the_east_and_is_south_at_noon() {

@@ -92,6 +92,10 @@ const LOAM: &str = "data/ground/forest-loam.glb";
 /// How far past the trees the ground goes, and where the invisible walls that keep the player in
 /// stand, in meters.
 pub const BORDER: f32 = 12.0;
+
+/// Hours between the light's directions baked (see `fyrox_gfx::BakedSun`): the sun moves 7.5
+/// degrees in half an hour, and a pixel's shadow is blended from the two either side.
+const SUN_PATH_STEP: f32 = 0.5;
 /// Within the first distance from the player, in meters, trees sway fully; past the second, not
 /// at all, between, less and less.
 const TREES_SWAY: (f32, f32) = (60.0, 85.0);
@@ -109,6 +113,14 @@ pub struct Wilderness {
     #[visit(skip)]
     #[reflect(hidden)]
     grass: Option<fyrox_gfx::GrassField>,
+    /// The light's path over the day, for its shadows baked (see `fyrox_gfx::BakedSun`), and the
+    /// day it was last set for (-1 with the clock stopped).
+    #[visit(skip)]
+    #[reflect(hidden)]
+    sun_path: Option<fyrox_gfx::SunPath>,
+    #[visit(skip)]
+    #[reflect(hidden)]
+    sun_path_day: Option<i32>,
     /// The models of the [`SPECIES`], in that order, then of the floor's [`floor::kinds`], then
     /// the [`LOAM`], loading until the forest is planted.
     #[visit(skip)]
@@ -204,6 +216,12 @@ impl Wilderness {
     /// The game, its grass growing on `grass` (see [`crate::grass`]).
     pub fn with_grass(mut self, grass: fyrox_gfx::GrassField) -> Self {
         self.grass = Some(grass);
+        self
+    }
+
+    /// The game, keeping `path` set to the light's path over the day, for its shadows baked.
+    pub fn with_sun_path(mut self, path: fyrox_gfx::SunPath) -> Self {
+        self.sun_path = Some(path);
         self
     }
 }
@@ -662,6 +680,18 @@ impl Plugin for Wilderness {
             Some(day) => day.lighting().toward_sun,
             None => scene.graph[self.sun].up_vector().try_normalize(f32::EPSILON).unwrap_or_else(Vector3::y),
         };
+        // The light's path over the day, for its shadows baked: every half hour of today's, or
+        // where it stands with the clock stopped.
+        if let Some(path) = &self.sun_path {
+            let day = self.day.as_ref().map_or(-1, |day| day.day_of_year().floor() as i32);
+            if self.sun_path_day != Some(day) {
+                self.sun_path_day = Some(day);
+                path.set(match &self.day {
+                    Some(_) => crate::day::light_path(day as f32, SUN_PATH_STEP),
+                    None => vec![[toward_sun.x, toward_sun.y, toward_sun.z]],
+                });
+            }
+        }
         // Ripples round the player wading, as round the rocks: the capsule's bounds.
         let feet = self.player.feet(&scene.graph);
         let wading = (feet - Vector3::new(0.3, 0.0, 0.3), feet + Vector3::new(0.3, 1.8, 0.3));
