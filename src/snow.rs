@@ -117,19 +117,25 @@ fn floor_by_water(terrain: &Terrain, x: f32, z: f32, normal: Vector3<f32>) -> (f
     let slope = ((normal.y - 0.48) / 0.5).clamp(0.0, 1.0);
     let texture = (patch * (0.43 + 0.57 * slope)).clamp(0.0, 1.0);
     // Broad, continuous variation, so that drifts and splash gaps follow the bank (plant_life
-    // a43fea9).
+    // a43fea9). Wilderness: how far the waterline is, measured (`Terrain::from_water`) where
+    // plant_life probes for it at four distances (`shore_distance`); probed, the distance comes in
+    // steps, and so did the snow's depth and reach - in stairs along the bank, ending in walls.
     let shelter = 0.5 + 0.30 * (2.1 * x + 0.9 * y).sin() + 0.20 * (0.8 * x - 2.8 * y).cos();
     if water > 0.002 {
         // A shelf beside the shallowest margins, reaching in from the waterline.
         let shelf_depth = 0.025 + 0.038 * shelter;
         let shelf_reach = 0.12 + 0.24 * shelter;
-        let shore = if water < shelf_depth { shore_distance(terrain, x, z, true, shelf_reach) } else { shelf_reach };
+        let inside = (-terrain.from_water(x, z, 0.0)).max(0.0);
+        let shore = if water < shelf_depth { inside.min(shelf_reach) } else { shelf_reach };
         let shelf = (1.0 - shore / shelf_reach) * (1.0 - water / shelf_depth).max(0.0);
-        return (0.24 * shelf, ground + water + 0.003, 0.025 * shelf, true);
+        // Wilderness: less ready the further in, below nothing, so that where the snow ends
+        // between two points the cut finds the waterline between them, not the grid's points
+        // (a readiness of 0 all over the water put the snow's edge in teeth along the grid).
+        return (0.24 * shelf - 0.5 * inside, ground + water + 0.003, 0.025 * shelf, true);
     }
     // Splashed and thin by the water, blending to the dry floor's depth inland.
     let splash_reach = 0.43 + 0.42 * (1.0 - shelter);
-    let inland = shore_distance(terrain, x, z, false, splash_reach) / splash_reach;
+    let inland = terrain.from_water(x, z, splash_reach).clamp(0.0, splash_reach) / splash_reach;
     let blend = inland * inland * (3.0 - 2.0 * inland);
     let dry_readiness = 0.045 + 0.94 * texture;
     let wet_readiness = 0.012 + 0.18 * shelter * texture;
@@ -141,22 +147,6 @@ fn floor_by_water(terrain: &Terrain, x: f32, z: f32, normal: Vector3<f32>) -> (f
         rim + (inland_depth - rim) * blend,
         inland < 1.0,
     )
-}
-
-/// How far `x`, `z` is from the other side of the waterline - in the water when `submerged` -
-/// up to `reach`, by probing round it in eight directions at a quarter, a half, three quarters
-/// and all of `reach`: plant_life's `shore_distance`.
-fn shore_distance(terrain: &Terrain, x: f32, z: f32, submerged: bool, reach: f32) -> f32 {
-    for fraction in [0.25, 0.5, 0.75, 1.0] {
-        let radius = reach * fraction;
-        for i in 0..8 {
-            let angle = i as f32 * std::f32::consts::TAU / 8.0;
-            if (terrain.water_depth(x + radius * angle.cos(), z + radius * angle.sin()) > 0.002) != submerged {
-                return radius - reach * 0.125;
-            }
-        }
-    }
-    reach
 }
 
 /// A point of snow before it is cut to the hours: where it lies, bare (x and z; the height it
@@ -742,7 +732,7 @@ mod tests {
         assert!((0.43..=0.4701).contains(&deepest), "{deepest}");
         for (water, (r, ..)) in &at {
             if *water >= 0.085 {
-                assert_eq!(*r, 0.0);
+                assert!(*r <= 0.0, "{r}");
             }
         }
     }

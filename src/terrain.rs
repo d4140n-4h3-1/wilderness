@@ -640,6 +640,20 @@ impl Terrain {
         depth.max(0.0)
     }
 
+    /// How far `x`, `z` is from the nearest waterline, in meters - negative in the water - and
+    /// `most` where no water is near: the channels' and basins' own waterlines, measured, not
+    /// sampled, so it changes smoothly from place to place.
+    pub fn from_water(&self, x: f32, z: f32, most: f32) -> f32 {
+        let mut nearest = most;
+        self.each_near(x, z, |_, near| nearest = nearest.min(near.from_waterline()));
+        for basin in &self.basins {
+            if (Vector2::new(x, z) - basin.center).norm() < basin.reach() {
+                nearest = nearest.min(basin.from_waterline(x, z));
+            }
+        }
+        nearest
+    }
+
     /// Whether `x`, `z` is under water, or nearer to it than `margin` meters.
     pub fn wet(&self, x: f32, z: f32, margin: f32) -> bool {
         let mut wet = false;
