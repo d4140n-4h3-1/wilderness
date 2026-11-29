@@ -121,6 +121,10 @@ pub struct Wilderness {
     #[visit(skip)]
     #[reflect(hidden)]
     sun_path_day: Option<i32>,
+    /// The lights the water glints with, as last found in the graph.
+    #[visit(skip)]
+    #[reflect(hidden)]
+    lamp_nodes: crate::water::LampNodes,
     /// The models of the [`SPECIES`], in that order, then of the floor's [`floor::kinds`], then
     /// the [`LOAM`], loading until the forest is planted.
     #[visit(skip)]
@@ -703,7 +707,7 @@ impl Plugin for Wilderness {
             toward_moon: lit.as_ref().map_or(-toward_sun, |lit| lit.toward_moon),
             night: lit.as_ref().map_or(0.0, |lit| lit.stars),
             star_turn: lit.as_ref().map_or(0.0, |lit| lit.star_turn),
-            lamps: crate::water::lamps_near(&scene.graph, eye),
+            lamps: crate::water::lamps_near(&scene.graph, eye, &mut self.lamp_nodes),
             rain: if self.weather_now() == crate::weather::Kind::Rain { 1.0 } else { 0.0 },
         };
         self.water.update(scene, &lights, eye, wading, ctx.dt);

@@ -127,14 +127,29 @@ pub struct Lamp {
 /// Every point and spot light shown in `graph`, the [`MOST_LAMPS`] nearest `eye` (by how far
 /// their light has to go to reach it), for the water to glint with: the flashlight and the
 /// lantern, and whatever else gives light. (The sun and the moon are the sky's: see [`Lights`].)
-pub fn lamps_near(graph: &fyrox::scene::graph::Graph, eye: Vector3<f32>) -> Vec<Lamp> {
-    use fyrox::scene::light::{point::PointLight, spot::SpotLight};
+///
+/// The lights are found among the graph's nodes once every [`LAMP_SCAN_FRAMES`] calls, kept in
+/// `found` meanwhile: walking every node of a forest every frame to find two lamps cost a
+/// twenty-fifth of the main thread.
+pub fn lamps_near(graph: &fyrox::scene::graph::Graph, eye: Vector3<f32>, found: &mut LampNodes) -> Vec<Lamp> {
+    use fyrox::{graph::SceneGraph, scene::light::{point::PointLight, spot::SpotLight}};
     let linear = |c: Color| {
         let c = c.srgb_to_linear_f32();
         Vector3::new(c.x, c.y, c.z)
     };
-    let mut lamps: Vec<(f32, Lamp)> = graph
-        .linear_iter()
+    if found.since == 0 || found.handles.iter().any(|&h| graph.try_get_node(h).is_err()) {
+        found.handles = graph
+            .pair_iter()
+            .filter(|(_, node)| node.cast::<SpotLight>().is_some() || node.cast::<PointLight>().is_some())
+            .map(|(handle, _)| handle)
+            .collect();
+        found.since = LAMP_SCAN_FRAMES;
+    }
+    found.since -= 1;
+    let mut lamps: Vec<(f32, Lamp)> = found
+        .handles
+        .iter()
+        .filter_map(|&handle| graph.try_get_node(handle).ok())
         .filter(|node| node.global_visibility())
         .filter_map(|node| {
             let (light, reach, aim) = if let Some(spot) = node.cast::<SpotLight>() {
@@ -167,6 +182,17 @@ pub fn lamps_near(graph: &fyrox::scene::graph::Graph, eye: Vector3<f32>) -> Vec<
         .collect();
     lamps.sort_by(|a, b| a.0.total_cmp(&b.0));
     lamps.into_iter().take(MOST_LAMPS).map(|(_, lamp)| lamp).collect()
+}
+
+/// How many calls of [`lamps_near`] apart the graph is searched for lights again.
+const LAMP_SCAN_FRAMES: u32 = 120;
+
+/// The lights [`lamps_near`] found last time it searched the graph, and how many calls until it
+/// searches again.
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct LampNodes {
+    handles: Vec<Handle<fyrox::scene::node::Node>>,
+    since: u32,
 }
 
 /// What lights the water now: the sun (unit vector toward it, even at night, as the shader dims
