@@ -78,8 +78,11 @@ const FORD_REACH: f32 = 9.0;
 const FORD_DEPTH: f32 = 0.42;
 /// How far onto the plateau, past the cliff line, the ford's bank rises to meet it, in meters.
 const FORD_INLAND: f32 = 4.0;
-/// Where the waterfall comes over the cliff, along x.
+/// Where the waterfall comes over the cliff, along x; how wide its lip is; and how far inland its
+/// stream rises.
 pub const FALL_X: f32 = -1.55;
+pub const FALL_WIDTH: f32 = 3.8;
+const FEEDER_LENGTH: f32 = 40.0;
 /// The ledge along the cliff's foot: its height.
 pub const CAVE_FLOOR: f32 = 1.55;
 /// How much the lowland rises for each meter south of the shore's top, and how high its hills
@@ -258,6 +261,8 @@ pub struct Channel {
     pub slopes: Vec<f32>,
     /// Whether its cut is the land's own (Fern River's), not cut and shelved by `channelled`.
     pub shaped: bool,
+    /// Whether it runs over the cliff's lip as the waterfall, rather than into the river.
+    pub falls: bool,
 }
 
 impl Channel {
@@ -320,7 +325,7 @@ impl Near {
 /// How wide the cells are in which channels' segments are found, in meters.
 const CELL: f32 = 8.0;
 /// The most channels there can be: the river and the streams.
-const MOST_CHANNELS: usize = 1 + STREAMS;
+const MOST_CHANNELS: usize = 2 + STREAMS;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Terrain {
@@ -379,6 +384,17 @@ impl Terrain {
             terrain.add_channel(NAMES[stream], points, 1.1, STREAM_DEPTH, &mut shores);
             terrain.lower_into_river(terrain.channels.len() - 1);
         }
+        // The waterfall's stream, as the prototype's feeder: from a spring on the plateau to the
+        // cliff's lip, wandering a little, 3.8 m wide.
+        let feeder: Vec<Vector2<f32>> = (0..=(FEEDER_LENGTH - CLIFF_BEHIND).round() as usize)
+            .map(|k| {
+                let distance = FEEDER_LENGTH - k as f32;
+                let x = FALL_X + 0.55 * (distance * 0.19).sin();
+                Vector2::new(x, cliff_z(x) + distance)
+            })
+            .collect();
+        terrain.add_channel("Falls stream", feeder, FALL_WIDTH * 0.5, STREAM_DEPTH, &mut shores);
+        terrain.channels.last_mut().expect("added").falls = true;
         for channel in &mut terrain.channels {
             channel.slopes = slopes_of(channel);
         }
@@ -392,13 +408,16 @@ impl Terrain {
             let head = channel.points[0];
             let k = channel.distances.iter().position(|&d| d >= SPRING_LEVEL_FROM).unwrap_or(channel.points.len() - 1);
             let toward = channel.points[k] - head;
+            // As wide as its stream: the waterfall's is three times a woodland stream's.
+            let grown = channel.half_width / 1.1;
             let radii = if toward.x.abs() >= toward.y.abs() {
-                Vector2::new(SPRING_RADII.0, SPRING_RADII.1)
+                Vector2::new(SPRING_RADII.0, SPRING_RADII.1) * grown
             } else {
-                Vector2::new(SPRING_RADII.1, SPRING_RADII.0)
+                Vector2::new(SPRING_RADII.1, SPRING_RADII.0) * grown
             };
-            const NAMES: [&str; STREAMS] = ["Spring", "Second spring", "Third spring"];
-            let mut spring = Basin::new(NAMES[c - 1], head, radii, SPRING_DEPTH, channel.water(k) + 0.012, &mut basins);
+            const NAMES: [&str; STREAMS + 1] = ["Spring", "Second spring", "Third spring", "Falls spring"];
+            let name = if channel.falls { NAMES[STREAMS] } else { NAMES[c - 1] };
+            let mut spring = Basin::new(name, head, radii, SPRING_DEPTH, channel.water(k) + 0.012, &mut basins);
             spring.outlet = Some(((toward.y / radii.y).atan2(toward.x / radii.x), c));
             terrain.basins.push(spring);
         }
@@ -629,6 +648,7 @@ impl Terrain {
             waterlines,
             slopes,
             shaped: true,
+            falls: false,
         });
     }
 
@@ -995,7 +1015,7 @@ impl Terrain {
             }
         }
         let slopes = vec![0.0; points.len()];
-        self.channels.push(Channel { name, points, banks, half_width, depth, distances, waterlines, slopes, shaped: false });
+        self.channels.push(Channel { name, points, banks, half_width, depth, distances, waterlines, slopes, shaped: false, falls: false });
     }
 
     /// Puts the ground into `graph`, in squares drawn with `material`, solid underfoot. Returns
@@ -1166,9 +1186,9 @@ mod tests {
     fn the_plateau_is_a_hundred_feet_high_up_its_ramp_from_the_west() {
         let terrain = Terrain::new(1);
         let top = |x: f32| terrain.height(x, cliff_z(x) + 6.0);
-        // On top, by the waterfall and east of it: a hundred feet over the river, give or take
+        // On top, east of the waterfall's stream: a hundred feet over the river, give or take
         // the knolls.
-        for x in [0.0, 30.0, 80.0] {
+        for x in [10.0, 30.0, 80.0] {
             assert!((top(x) - RIVER_WATER - 30.48).abs() < 0.5, "{} at {x}", top(x));
         }
         // Its ramp, the prototype's trail, climbing at a quarter along its trail.
@@ -1186,8 +1206,8 @@ mod tests {
     fn every_stream_reaches_the_river_downhill() {
         for seed in (1..6).chain([crate::game::SEED]) {
             let terrain = Terrain::new(seed);
-            assert_eq!(terrain.channels.len(), 1 + STREAMS);
-            for stream in &terrain.channels[1..] {
+            assert_eq!(terrain.channels.len(), 2 + STREAMS);
+            for stream in terrain.channels[1..].iter().filter(|c| !c.falls) {
                 let end = *stream.points.last().unwrap();
                 assert!(terrain.near(0, end.x, end.y).is_some_and(|n| n.from_waterline() < 0.0), "seed {seed}: {} ends at {end:?}", stream.name);
                 // Its water comes down to the river's where they meet.
@@ -1299,7 +1319,7 @@ mod tests {
         for seed in (1..6).chain([crate::game::SEED]) {
             let terrain = Terrain::new(seed);
             let springs: Vec<&Basin> = terrain.basins.iter().filter(|b| b.is_spring()).collect();
-            assert_eq!(springs.len(), STREAMS, "seed {seed}");
+            assert_eq!(springs.len(), STREAMS + 1, "seed {seed}");
             for spring in &springs {
                 let (_, stream) = spring.outlet.unwrap();
                 let channel = &terrain.channels[stream];

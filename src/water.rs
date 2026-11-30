@@ -328,15 +328,21 @@ impl Water {
                     None => Log::warn(format!("{} does not run out of {}", channel.name, pools[p].0.name)),
                 }
             }
-            let Some((stream, center)) = join(&stream, &river) else {
-                Log::warn(format!("{} does not reach the river's water; it is left out", channel.name));
-                continue;
+            // The waterfall's stream runs over the cliff's lip, not into the river.
+            let stream = if channel.falls {
+                stream
+            } else {
+                let Some((stream, center)) = join(&stream, &river) else {
+                    Log::warn(format!("{} does not reach the river's water; it is left out", channel.name));
+                    continue;
+                };
+                let junction = Vector4::new(center.x, center.y, center.z, CONFLUENCE_RADIUS);
+                confluences.insert(0, junction);
+                junctions.push(junction);
+                stream
             };
-            let junction = Vector4::new(center.x, center.y, center.z, CONFLUENCE_RADIUS);
-            confluences.insert(0, junction);
             let material = water_material(&shader, STREAM_REFLECTION);
             material.data_ref().set_property("confluences", confluences);
-            junctions.push(junction);
             stream.build(scene, channel.name, &material);
             ribbons.push(Ribbon::new(&stream, material, STREAM_ROLL));
             surfaces.push(stream.corners());
@@ -762,7 +768,7 @@ mod tests {
             let terrain = Terrain::new(seed);
             let river = ribbon(&terrain.channels[0]);
             let banks = river.boundary();
-            for channel in &terrain.channels[1..] {
+            for channel in terrain.channels[1..].iter().filter(|c| !c.falls) {
                 let (stream, center) = join(&ribbon(channel), &river).expect("reaches the river");
                 // No part of it over the river: each triangle's middle is clear of it.
                 for t in &stream.triangles {

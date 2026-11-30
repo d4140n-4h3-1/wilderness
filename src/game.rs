@@ -146,6 +146,10 @@ pub struct Wilderness {
     #[visit(skip)]
     #[reflect(hidden)]
     cliff: Vec<Handle<Node>>,
+    /// Fern Falls: its curtain, foam and spray.
+    #[visit(skip)]
+    #[reflect(hidden)]
+    falls: crate::falls::Falls,
     /// The water in the river and the streams.
     #[visit(skip)]
     #[reflect(hidden)]
@@ -288,6 +292,7 @@ impl Wilderness {
         self.cliff = crate::cliff::build(&mut scene.graph, &terrain, &crate::cliff::bare_material());
         build_walls(&mut scene.graph);
         self.water = Water::build(&mut scene, &terrain);
+        self.falls = crate::falls::Falls::build(&mut scene, &terrain);
         let stones = crate::bed::lay_gravel(&mut scene, &self.water.surfaces, &terrain, seed());
         Log::info(format!("Gravel: {stones} stones embedded in the channels' beds"));
         Log::info(format!(
@@ -805,6 +810,7 @@ impl Plugin for Wilderness {
             let push = self.wind.as_ref().map_or(Vector2::zeros(), |wind| wind.at(eye.x, eye.z));
             let sky = lit.as_ref().map_or_else(|| crate::weather::greyed(HAZE.color, weather.kind().overcast().grey), |lit| lit.haze);
             weather.update(push, sky, ctx.dt);
+            self.falls.update(sky, ctx.dt);
         }
         if let Some(terrain) = &self.terrain {
             let velocity = self.player.velocity(&scene.graph);
