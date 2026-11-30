@@ -111,6 +111,20 @@ impl Player {
         graph[self.body].global_position() - Vector3::new(0.0, TO_FEET, 0.0)
     }
 
+    /// Where the player's feet are, by the body's own position: right from the first frame,
+    /// before the world's transforms are worked out (the body has no parent).
+    pub fn feet_now(&self, graph: &Graph) -> Vector3<f32> {
+        **graph[self.body].local_transform().position() - Vector3::new(0.0, TO_FEET, 0.0)
+    }
+
+    /// Puts the player's feet at `feet`, standing still: to catch them where they fell through
+    /// the ground, or walked off the world's edge.
+    pub fn place(&mut self, graph: &mut Graph, feet: Vector3<f32>) {
+        let body = &mut graph[self.body];
+        body.local_transform_mut().set_position(feet + Vector3::new(0.0, TO_FEET, 0.0));
+        body.set_lin_vel(Vector3::zeros());
+    }
+
     /// Which way the player looks, and which way is to their right, in the world. (The view is
     /// right-handed: the camera's own x runs to the left of the screen.)
     pub fn view_axes(&self, graph: &Graph) -> (Vector3<f32>, Vector3<f32>) {

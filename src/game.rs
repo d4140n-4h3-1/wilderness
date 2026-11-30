@@ -93,6 +93,10 @@ const LOAM: &str = "data/ground/forest-loam.glb";
 /// stand, in meters.
 pub const BORDER: f32 = 12.0;
 
+/// How far under the ground the player's feet may be before they are taken to have fallen
+/// through it, in meters: past a step's or a slope's slack.
+const FALLEN_THROUGH: f32 = 2.0;
+
 /// Hours between the light's directions baked (see `fyrox_gfx::BakedSun`): the sun moves 7.5
 /// degrees in half an hour, and a pixel's shadow is blended from the two either side.
 const SUN_PATH_STEP: f32 = 0.5;
@@ -679,6 +683,19 @@ impl Plugin for Wilderness {
         }
         let scene = &mut ctx.scenes[self.scene];
         self.player.update(&mut scene.graph, ctx.dt);
+        // Fallen through the ground, or off the world's edge: caught, and put back on the ground
+        // at the nearest place within it - else they would fall forever.
+        if let Some(terrain) = &self.terrain {
+            let feet = self.player.feet_now(&scene.graph);
+            let edge = crate::terrain::half_size() - 1.0;
+            let (x, z) = (feet.x.clamp(-edge, edge), feet.z.clamp(-edge, edge));
+            let ground = terrain.height(x, z);
+            let off_edge = (x - feet.x).abs() > 0.5 || (z - feet.z).abs() > 0.5;
+            if feet.y < ground - FALLEN_THROUGH || off_edge {
+                Log::warn(format!("The player fell out of the world at {:.1}, {:.1}, {:.1}: put back on the ground", feet.x, feet.y, feet.z));
+                self.player.place(&mut scene.graph, Vector3::new(x, ground + 0.05, z));
+            }
+        }
         // The sun's direction, even at night (the light is the moon's then).
         let toward_sun = match &self.day {
             Some(day) => day.lighting().toward_sun,
