@@ -89,9 +89,13 @@ pub const FALL_WIDTH: f32 = 3.8;
 /// plant_life's "Fern Upper River" (e1cae33) - its channel's middle wandering as the prototype's,
 /// its water a quarter meter under the plateau at the lip, rising 1.2 cm a meter upstream; as wide
 /// as the falls at the lip, widening to 11.5 m from 4 to 18 m upstream. But (the user's wish) far
-/// deeper than its 1.8 to 3.4 m, its sides steep: no easy way out of it before the falls.
+/// deeper upstream than its 3.4 m, its sides steep: no easy way out of it before the falls; as
+/// shallow as the prototype's at the lip.
 pub const UPPER_WIDTH: f32 = 11.5;
 pub const UPPER_DEPTH: f32 = 6.0;
+/// How deep it is at the lip, the falls' edge: the prototype's throat (the user: not so deep at
+/// the edge), deepening to [`UPPER_DEPTH`] as it widens.
+pub const THROAT_DEPTH: f32 = 1.8;
 const UPPER_BELOW: f32 = 0.25;
 const UPPER_GRADE: f32 = 0.012;
 /// How far the upper river's banks ease from its waterline up to the plateau, in meters, and how
@@ -1491,7 +1495,7 @@ pub fn upper_reach(distance: f32) -> (f32, f32, f32, f32) {
     // (plant_life fd8d4e3).
     let lip_pool = (std::f32::consts::PI * (distance / 5.4).clamp(0.0, 1.0)).sin().powi(2);
     let width = FALL_WIDTH + (UPPER_WIDTH - FALL_WIDTH) * blend + 2.5 * lip_pool;
-    let depth = UPPER_DEPTH + 0.28 * lip_pool;
+    let depth = THROAT_DEPTH + (UPPER_DEPTH - THROAT_DEPTH) * blend + 0.28 * lip_pool;
     let level = plateau(FALL_X) - UPPER_BELOW + UPPER_GRADE * (distance - 4.5).max(0.0);
     (center, width, depth, level)
 }
@@ -1512,7 +1516,7 @@ pub fn fall_time() -> f32 {
 /// squared mean is 32/45.
 pub fn upper_current(x: f32, z: f32) -> f32 {
     const DISCHARGE_FACTOR: f32 = 32.0 / 45.0;
-    let discharge = launch_speed() * DISCHARGE_FACTOR * FALL_WIDTH * UPPER_DEPTH;
+    let discharge = launch_speed() * DISCHARGE_FACTOR * FALL_WIDTH * THROAT_DEPTH;
     let (center, width, depth, _) = upper_reach((z - cliff_z(x)).max(0.0));
     let across = ((x - center).abs() / (width * 0.5)).min(1.0);
     discharge / (DISCHARGE_FACTOR * width * depth) * (1.0 - across.powi(4))

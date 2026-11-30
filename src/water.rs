@@ -932,7 +932,7 @@ mod tests {
         // The upper river: the falls' discharge, fastest through its narrows at the lip.
         let upper = terrain.channels.iter().find(|c| c.falls).expect("an upper river");
         let (lip, wide) = (upper.speed(upper.points.len() - 1), upper.speed(upper.points.len() - 40));
-        assert!(lip > 3.0 && wide < 1.6 && wide > 0.9, "{lip} at the lip, {wide} upstream");
+        assert!(lip > 3.0 && wide < 0.6 && wide > 0.2, "{lip} at the lip, {wide} upstream");
     }
 
     #[test]

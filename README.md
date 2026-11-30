@@ -18,7 +18,7 @@ you walk.
   its foot) with a ledge path along its foot; Fern River, about 15 m wide and 4.2 m deep, its
   banks tapering into it, water-crowfoot and pondweed under its water, a ford at the plateau's
   low western end; the upper river crossing the plateau, 11.5 m wide and 6 m deep with steep
-  sides, narrowing through a quiet lip pool to the falls, which fall 30 m in a ballistic sheet,
+  sides, narrowing and shoaling through a quiet lip pool to the falls' 1.8 m-deep edge, which fall 30 m in a ballistic sheet,
   clear at the lip and whitewater below, with foam, spray and droplets where they land; still
   pools in the plateau's and the riverbank's hollows, filled to where they would spill. Streams
   that rise at springs and join the river, and ponds; channels and banks carved after
