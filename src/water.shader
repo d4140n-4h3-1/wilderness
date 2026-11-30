@@ -403,6 +403,10 @@
                     // How wide a pixel is here, in rain's cells (see below): taken before any pixel
                     // returns, as derivatives must be.
                     let rainPixel = length(fwidth(worldPosition.xz)) / RAIN_CELL;
+                    // Wilderness: which way the surface itself faces - for the upper river's drop
+                    // over the falls' lip (its flow's fall -1), which is no level water.
+                    var sheetNormal = cross(dpdx(worldPosition), dpdy(worldPosition));
+                    sheetNormal = sheetNormal * sign(dot(sheetNormal, viewDir)) / max(length(sheetNormal), 0.0000001);
                     if (contact < 0.001) {
                         return vec4f(0.0);
                     }
@@ -419,6 +423,10 @@
                         }
                     }
                     var normal = channelNormal;
+                    if (fall < -0.5) {
+                        // The drop: shaded as it faces, its ripples running down it.
+                        normal = normalize(sheetNormal + 0.6 * (tangentNormal - upward) + vec3f(-capillary.x, 0.0, -capillary.y));
+                    }
                     var commonA = 0.0;
                     var commonB = 0.0;
                     if (junctionWeight > 0.0) {

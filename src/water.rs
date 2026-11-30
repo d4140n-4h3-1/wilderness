@@ -346,9 +346,14 @@ impl Water {
             if channel.current != Current::Fall {
                 material.data_ref().set_property("extinction", FRESHWATER);
             }
+            // (Its bed's gravel only under its level water, not under its drop.)
+            surfaces.push(stream.corners());
+            let mut stream = stream;
+            if channel.falls && crate::terrain::RIVER_DROP {
+                stream = drop_over_lip(stream, channel);
+            }
             stream.build(scene, channel.name, &material);
             ribbons.push(Ribbon::new(&stream, material, STREAM_ROLL));
-            surfaces.push(stream.corners());
         }
         for ((pool, surface), joined) in pools.iter().zip(&pool_joins) {
             let (roll, (waves, foam), mirror) = if pool.is_spring() {
@@ -567,6 +572,58 @@ impl Surface {
     }
 }
 
+/// How many strips a channel's ribbon has across it: one for a stream; a meter or so wide each
+/// for the rivers, whose current changes across them.
+fn ribbon_columns(channel: &Channel) -> u32 {
+    match channel.current {
+        Current::Fall => 1,
+        _ => (2.0 * channel.half_width).ceil().max(4.0) as u32,
+    }
+}
+
+/// How many rows the upper river's drop over the lip has, as plant_life's.
+const DROP_ROWS: usize = 80;
+
+/// The upper river's water carried on over the lip and down to Fern River, as plant_life's
+/// continuous river drop (bf25079): its last row across, at the lip, continued in rows falling as
+/// anything does - out at the speed that carries it to where it lands, down ever faster - each
+/// running as fast as it falls, its texture coordinates on down along it.
+fn drop_over_lip(mut surface: Surface, channel: &Channel) -> Surface {
+    let stride = ribbon_columns(channel) as usize + 1;
+    let lip_row: Vec<Vert> = surface.vertices[surface.vertices.len() - stride..].to_vec();
+    let fall_time = crate::terrain::fall_time();
+    let landing = crate::terrain::cliff_z(crate::terrain::FALL_X) - crate::terrain::landing_out();
+    let first = surface.vertices.len() - stride;
+    let mut previous_row = first as u32;
+    let mut along = vec![0.0f32; stride];
+    for k in 1..=DROP_ROWS {
+        let fraction = k as f32 / DROP_ROWS as f32;
+        let elapsed = fall_time * fraction;
+        let row = surface.vertices.len() as u32;
+        for (i, lip) in lip_row.iter().enumerate() {
+            let outward = (lip.position.z - landing) / fall_time;
+            let at = Vector3::new(
+                lip.position.x,
+                lip.position.y - 0.5 * crate::terrain::GRAVITY * elapsed * elapsed,
+                lip.position.z - (lip.position.z - landing) * fraction,
+            );
+            let before = if k == 1 { lip.position } else { surface.vertices[(row as usize) - stride + i].position };
+            along[i] += (at - before).norm();
+            let speed = outward.hypot(crate::terrain::GRAVITY * elapsed);
+            // (Its fall -1: no level water, shaded as it faces - see `water.shader`.)
+            surface.vertices.push(Vert { position: at, uv: Vector2::new(lip.uv.x + along[i], lip.uv.y), flow: Vector2::new(speed, -1.0) });
+        }
+        for i in 0..stride as u32 - 1 {
+            let (a, b) = (previous_row + i, previous_row + i + 1);
+            let (c, d) = (row + i, row + i + 1);
+            surface.triangles.push([a, b, c]);
+            surface.triangles.push([b, d, c]);
+        }
+        previous_row = row;
+    }
+    surface
+}
+
 /// The ribbon along the whole of `channel`, at its water's height: a row of points across it at
 /// each of its points, from its right edge to its left, each edge at its bank's waterline and on
 /// under the bank. A stream runs as fast across its width: a pair of points. Fern River and the
@@ -575,10 +632,7 @@ impl Surface {
 fn ribbon(channel: &Channel, terrain: &Terrain) -> Surface {
     let points = &channel.points;
     let under = channel.under_banks();
-    let columns = match channel.current {
-        Current::Fall => 1,
-        _ => (2.0 * channel.half_width).ceil().max(4.0) as u32,
-    };
+    let columns = ribbon_columns(channel);
     let stride = columns + 1;
     let mut vertices = Vec::with_capacity(points.len() * stride as usize);
     for (i, &p) in points.iter().enumerate() {

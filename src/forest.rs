@@ -385,24 +385,31 @@ fn waterside(seed: u64, terrain: &Terrain, glades: &Thicket) -> Vec<Tree> {
         }
     }
     // Willows on the river's open stretches, here and there, where the canopy is thin: on its far
-    // shore (its right bank, looking downstream), the near bank under the cliff bare.
+    // shore (its right bank, looking downstream), the near bank under the cliff bare. (Gone over
+    // again, closer, should none find room - the shore's bars and their pools take some.)
     let river = &terrain.channels[0];
     let total = *river.distances.last().expect("a channel has points");
-    let mut along = random.between(10.0, 40.0);
-    while along < total {
-        let i = river.distances.partition_point(|&d| d < along).min(river.points.len() - 1);
-        let side = 0;
-        let outward = river.outward(i, side);
-        let edge = river.points[i] + outward * river.waterlines[i][side];
-        if glades.at(edge.x, edge.y) < 0.45 {
-            for _ in 0..4 {
-                let at = edge + outward * random.between(BANK.0 + 0.5, BANK.1) + Vector2::new(random.between(-2.0, 2.0), random.between(-2.0, 2.0));
-                if stand(&mut trees, &mut random, WILLOW, at) {
-                    break;
+    let willows = |trees: &[Tree]| trees.iter().filter(|t| t.species == WILLOW).count();
+    let before = willows(&trees);
+    for pass in 0..3 {
+        if pass > 0 && willows(&trees) > before {
+            break;
+        }
+        let mut along = random.between(10.0, 40.0);
+        while along < total {
+            let i = river.distances.partition_point(|&d| d < along).min(river.points.len() - 1);
+            let outward = river.outward(i, 0);
+            let edge = river.points[i] + outward * river.waterlines[i][0];
+            if glades.at(edge.x, edge.y) < 0.45 {
+                for _ in 0..4 + 4 * pass {
+                    let at = edge + outward * random.between(BANK.0 + 0.5, BANK.1) + Vector2::new(random.between(-2.0, 2.0), random.between(-2.0, 2.0));
+                    if stand(&mut trees, &mut random, WILLOW, at) {
+                        break;
+                    }
                 }
             }
+            along += random.between(35.0, 60.0) / (1 + pass) as f32;
         }
-        along += random.between(35.0, 60.0);
     }
     trees
 }

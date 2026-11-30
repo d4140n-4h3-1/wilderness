@@ -78,12 +78,15 @@ impl Falls {
         let landing = Vector3::new(terrain::FALL_X, terrain::RIVER_WATER + 0.026, terrain::cliff_z(terrain::FALL_X) - terrain::landing_out());
         let graph = &mut scene.graph;
         let mut parts = Vec::new();
-        for (name, mode, data) in [
-            ("Waterfall curtain", 0.0, curtain(terrain, top, bottom, landing.z)),
-            ("Waterfall foam", 1.0, foam(landing, seed)),
-            ("Waterfall spray", 2.0, spray(landing)),
-            ("Waterfall spray drops", 3.0, spray_paths(terrain, top, landing.z, seed)),
-        ] {
+        // With the river's own water dropping over the lip (see `water.rs`), only its spray; else
+        // the decorated curtain, its foam and mist too.
+        let mut drawn = vec![("Waterfall spray drops", 3.0, spray_paths(terrain, top, landing.z, seed))];
+        if !terrain::RIVER_DROP {
+            drawn.push(("Waterfall curtain", 0.0, curtain(terrain, top, bottom, landing.z)));
+            drawn.push(("Waterfall foam", 1.0, foam(landing, seed)));
+            drawn.push(("Waterfall spray", 2.0, spray(landing)));
+        }
+        for (name, mode, data) in drawn {
             let mut material = Material::from_shader(shader.clone());
             material.set_property("mode", mode);
             material.set_property("shape", Vector4::new(terrain::FALL_WIDTH, top - bottom, SPRAY_OPACITY, 0.0));

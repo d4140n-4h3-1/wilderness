@@ -104,11 +104,16 @@ const UPPER_GRADE: f32 = 0.012;
 const UPPER_BANK: f32 = 0.9;
 /// How far out from the upper river's waterline its bank is shaped: its shoulder's reach.
 const UPPER_SHOULDER: f32 = 1.65;
+/// Whether the upper river's own water carries on over the lip and drops to Fern River, as
+/// plant_life's "continuous river drop" (bf25079) - the user's choice to try - rather than the
+/// decorated curtain, with its foam and mist, taking over from it.
+pub const RIVER_DROP: bool = true;
 /// How much further out the middle of the falls' curtain carries than its sides, bowed, in
-/// meters (plant_life 11b6d76).
-pub const CURTAIN_BOW: f32 = 0.58;
-/// How far upstream of the lip the curtain's sheet begins, on the upper river's level water.
-pub const JOIN_DISTANCE: f32 = 0.9;
+/// meters (plant_life 11b6d76); the river's drop does not bow.
+pub const CURTAIN_BOW: f32 = if RIVER_DROP { 0.0 } else { 0.58 };
+/// How far upstream of the lip the curtain's sheet begins, on the upper river's level water; the
+/// river's own drop begins at the lip.
+pub const JOIN_DISTANCE: f32 = if RIVER_DROP { 0.0 } else { 0.9 };
 /// Gravity, in meters a second a second: the falls follow it (plant_life d66343a).
 pub const GRAVITY: f32 = 9.81;
 /// How steeply the river's near bank falls from the ledge to the water: one in three.

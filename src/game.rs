@@ -60,12 +60,12 @@ use fyrox::{graph::SceneGraph, material::MaterialResourceExtension};
 
 /// Which forest grows, unless WILDERNESS_SEED says otherwise: the start in the open, under the sky
 /// to see the rain and snow come down and the snow build up, Fern River and the falls across it to
-/// the north; a stream 16 m off and a pond 22 m, with their bank grasses; eleven birches, oaks and
-/// rowans within 30 m to turn with the seasons, and eight spruces, pines and firs within 20 m for
-/// the snow to lie on. It also sets the cliff's fractures and texture, its vines, the river's
-/// plants and the falls' foam and droplets, as plant_life's Fern Falls seed does. (Seeds 361, 436,
-/// 333, 299 and 143 grow forests of their own round the same falls with WILDERNESS_SEED.)
-pub const SEED: u64 = 449;
+/// the north; a stream 16 m off and a pond 22 m, with their bank grasses; ten birches, oaks and
+/// rowans within 30 m to turn with the seasons, and seventeen spruces, pines and firs within 20 m
+/// for the snow to lie on. It also sets the cliff's fractures and texture, its vines, the river's
+/// plants and the falls' spray, as plant_life's Fern Falls seed does. (Seeds 449, 506, 526, 562,
+/// 599 and 361 grow forests of their own round the same falls with WILDERNESS_SEED.)
+pub const SEED: u64 = 593;
 /// Light from the sky on the side of things the sun is not on.
 const AMBIENT: Color = Color::opaque(128, 136, 146);
 /// The sun: warm, in the afternoon.

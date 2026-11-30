@@ -19,9 +19,9 @@ you walk.
   banks tapering into it, water-crowfoot and pondweed under its water, a ford at the plateau's
   low western end, gravel bars along its far shore; the upper river crossing the plateau, 11.5 m
   wide and 6 m deep in a rounded trough between eroded banks, narrowing and shoaling through a
-  quiet lip pool to 1.8 m at the falls' edge; the falls roll over the lip from its level water and
-  drop 30 m in a bowed ballistic sheet, clear at the lip and whitewater below, with foam and mist
-  where they land and spray thrown off the lip bouncing off rock and water; still
+  quiet lip pool to 1.8 m at the falls' edge, where its own water carries on over the lip and
+  drops 30 m under gravity into Fern River (plant_life's continuous river drop), spray thrown off
+  the lip bouncing off rock and water; still
   pools in the plateau's and the riverbank's hollows, filled to where they would spill. Streams
   that rise at springs and join the river, and ponds; channels and banks carved after
   plant_life's tools.
@@ -82,7 +82,7 @@ Set through environment variables, e.g. `WILDERNESS_SEED=7 WILDERNESS_WEATHER=sn
 
 | Variable | Effect |
 | --- | --- |
-| `WILDERNESS_SEED=<n>` | Grow a different forest round Fern Falls (default 449) |
+| `WILDERNESS_SEED=<n>` | Grow a different forest round Fern Falls (default 593) |
 | `WILDERNESS_FULLSCREEN=1` | Fill the screen (windowed by default) |
 | `WILDERNESS_SPAWN=<x>,<z>` | Start at this point, in meters |
 | `WILDERNESS_VIEW=<yaw>,<pitch>` | Start with the view turned so, in degrees |
