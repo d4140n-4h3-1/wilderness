@@ -935,7 +935,7 @@ fn shores(seed: u64, terrain: &Terrain, thicket: &Thicket, obstacles: &mut Obsta
                 if random.unit() > 0.12 + 0.70 * patch {
                     continue;
                 }
-                let outward = crate::terrain::side_of(&channel.points, i) * if side == 0 { -1.0 } else { 1.0 };
+                let outward = channel.outward(i, side);
                 let edge = middle + outward * channel.waterlines[i][side];
                 for _ in 0..1 + (random.unit() * 3.0) as usize {
                     let at = edge
@@ -960,7 +960,8 @@ fn shores(seed: u64, terrain: &Terrain, thicket: &Thicket, obstacles: &mut Obsta
     }
     // The bank grasses, along both banks of every channel, in patches: a stretch of bank now and
     // then left bare; none where a stream has run into the river, nor at a channel's ends.
-    for (c, channel) in terrain.channels.iter().enumerate() {
+    // (Not along the upper river, deep to its steep sides: nothing shallow to float on.)
+    for (c, channel) in terrain.channels.iter().enumerate().filter(|(_, c)| !c.falls) {
         let total = *channel.distances.last().expect("a channel has points");
         for side in 0..2 {
             let mut random = Random::for_place(seed, c as i64, 0x2936 + side as i64);
@@ -979,7 +980,7 @@ fn shores(seed: u64, terrain: &Terrain, thicket: &Thicket, obstacles: &mut Obsta
                     {
                         continue;
                     }
-                    let outward = crate::terrain::side_of(&channel.points, i) * if side == 0 { -1.0 } else { 1.0 };
+                    let outward = channel.outward(i, side);
                     let waterline = channel.waterlines[i][side] + (channel.waterlines[i + 1][side] - channel.waterlines[i][side]) * t;
                     let at = middle
                         + outward * (waterline + random.between(offsets.0, offsets.1))
@@ -1037,6 +1038,27 @@ fn shores(seed: u64, terrain: &Terrain, thicket: &Thicket, obstacles: &mut Obsta
             }
         }
     }
+    // Slabs fallen from the cliff, lying in heaps at its foot just past the ledge, as plant_life's
+    // Fern Falls' talus (e1cae33): its heaps along its 78 m, repeated along ours.
+    let slab = index_of("Granite slab");
+    let mut talus = Random(seed ^ 1307);
+    let tiles = (extent / crate::terrain::PROTOTYPE_WIDTH).ceil() as i32 + 1;
+    for tile in -tiles..=tiles {
+        for center in [-28.0, -19.0, -11.0, 7.2, 12.4, 18.7, 27.6, 35.0] {
+            let center = center + tile as f32 * crate::terrain::PROTOTYPE_WIDTH;
+            for _ in 0..4 + (talus.unit() * 6.0) as usize {
+                let x = center + talus.between(-1.8, 1.8);
+                let at = Vector2::new(x, crate::terrain::cliff_z(x) - talus.between(2.95, 4.25));
+                let size = talus.between(0.55, 1.65);
+                let yaw = talus.between(0.0, std::f32::consts::TAU);
+                if terrain.on_crossing(at.x, at.y) || terrain.cliff_top(x) - terrain.cliff_foot(x) < 3.0 {
+                    continue;
+                }
+                obstacles.add(at, ROCKS[1].kind.radius * size);
+                place(chunks, slab, at, yaw, size);
+            }
+        }
+    }
     // Boulders in the river, about one every RIVER_BOULDER_EVERY meters, in its water.
     let river = &terrain.channels[0];
     let mut random = Random::for_place(seed, 0, 0xb01d);
@@ -1045,7 +1067,7 @@ fn shores(seed: u64, terrain: &Terrain, thicket: &Thicket, obstacles: &mut Obsta
             continue;
         }
         let side = (random.unit() < 0.5) as usize;
-        let outward = crate::terrain::side_of(&river.points, i) * if side == 0 { -1.0 } else { 1.0 };
+        let outward = river.outward(i, side);
         let at = middle + outward * river.waterlines[i][side] * random.between(0.2, 0.7);
         if terrain.on_crossing(at.x, at.y) {
             continue;

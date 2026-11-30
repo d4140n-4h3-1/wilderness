@@ -40,6 +40,10 @@
                 // stretch's own speed (see the vertex normal); and the haze, as the renderer's fog
                 // pass lays it, which the water, drawn after that pass, must lay over itself.
                 (name: "flowTime", kind: Float(value: 0.0)),
+                // Wilderness: how much light each meter of water takes out of the view of its bed,
+                // red, green and blue: the Birch Glade's by default; Fern Falls' freshwater (its
+                // absorption and sediment scatter, plant_life eeb58c9) in its rivers.
+                (name: "extinction", kind: Vector3(value: (0.88, 0.38, 0.30))),
                 // Wilderness: the sky's own colours now, linear, overhead and at the horizon, for
                 // the water to mirror where its trace finds nothing nearer.
                 (name: "skyZenith", kind: Vector3(value: (0.32, 0.42, 0.55))),
@@ -629,7 +633,7 @@
                         // from what grows on its stones - so that even a few centimeters of
                         // clear water show where they lie, as a stream's do.
                         bed *= WET_BED;
-                        let transmission = exp(-vec3f(0.88, 0.38, 0.30) * pathLength);
+                        let transmission = exp(-properties.extinction * pathLength);
                         let inScatter = body * (vec3f(1.0) - transmission);
                         let throughWater = (bed * transmission + inScatter) * (1.0 - fresnel);
                         premultiplied = mix(premultiplied, (throughWater + reflection) * contact, refraction);

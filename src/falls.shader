@@ -14,6 +14,10 @@
 //    and up; the normal holds its size, a number of its own and how far it rises. It rises from
 //    the foot of the fall, swells and fades, facing the eye: soft round puffs with wisps in them,
 //    as the prototype's "Soft turbulent spray".
+// 3. The droplets thrown up where it lands (the prototype's impact droplets, e1cae33): each a quad
+//    round its place in flight, its corners -1 or 1 across and up; the position where it leaves
+//    the water, the normal its speed, the tangent how far through its loop it starts, its radius
+//    and how much taller than wide. Up and out, and back down at 9.81 m/s², again and again.
 (
     name: "WildernessFalls",
 
@@ -82,13 +86,33 @@
                     @location(2) sheet: vec2f,
                 };
 
-                @vertex fn vs_main(@location(0) position: vec3f, @location(1) uv: vec2f, @location(2) normal: vec3f) -> VertexOutput {
+                @vertex fn vs_main(@location(0) position: vec3f, @location(1) uv: vec2f, @location(2) normal: vec3f, @location(3) tangent: vec4f) -> VertexOutput {
                     var output: VertexOutput;
                     output.uv = uv;
                     output.life = vec2f(0.0);
                     output.sheet = normal.xy;
                     if (properties.mode < 1.5) {
                         output.position = fyrox_cameraData.viewProjectionMatrix * vec4f(position, 1.0);
+                        return output;
+                    }
+                    if (properties.mode > 2.5) {
+                        // A droplet: where it is in its flight now.
+                        let interval = 2.0 * normal.y / 9.81;
+                        let flight = (properties.time + tangent.x) % interval;
+                        let place = position + normal * flight - vec3f(0.0, 4.905 * flight * flight, 0.0);
+                        let eye = fyrox_cameraData.position;
+                        let view = normalize(eye - place);
+                        var side = cross(vec3f(0.0, 1.0, 0.0), view);
+                        if (length(side) < 1e-4) {
+                            side = vec3f(1.0, 0.0, 0.0);
+                        }
+                        side = normalize(side);
+                        let up = normalize(cross(view, side));
+                        // (At least a pixel or so across, a few meters off, so they do not shimmer.)
+                        let radius = max(tangent.y, 0.0012 * length(eye - place));
+                        let corner = place + (side * uv.x + up * uv.y * tangent.z) * radius;
+                        output.position = fyrox_cameraData.viewProjectionMatrix * vec4f(corner, 1.0);
+                        output.life = vec2f(0.0, flight / interval);
                         return output;
                     }
                     // The spray: rising and swelling over its life, then born again.
@@ -148,14 +172,16 @@
                         let fine = noise(vec2f(across * 17.0, flow * 1.3 + 41.0));
                         let n = 0.45 * broad + 0.35 * middle + 0.2 * fine;
                         // The prototype's ramp of whitewater over its aerated sheet.
-                        let white = mix(vec3f(0.59, 0.67, 0.67), vec3f(1.0), smoothstep(0.32, 0.72, n));
+                        let white = mix(vec3f(0.47, 0.57, 0.57), vec3f(1.0), smoothstep(0.32, 0.72, n));
                         let air = sheet.x;
-                        let sheet_colour = vec3f(0.27 + 0.69 * air, 0.44 + 0.54 * air, 0.47 + 0.50 * air);
+                        let sheet_colour = vec3f(0.16 + 0.82 * air, 0.29 + 0.69 * air, 0.32 + 0.66 * air);
                         let colour = sheet_colour * white;
                         let sides = smoothstep(0.0, 0.06, uv.x) * smoothstep(1.0, 0.94, uv.x);
-                        let lip = smoothstep(0.0, 0.25, down);
-                        // Thin water lets a little through (the prototype's transmission).
-                        let alpha = (0.72 + 0.2 * air) * sides * lip;
+                        // Clearer water by the lip, whitewater lower down (the prototype's
+                        // transmission, 0.78 to 0.085, by the aeration's red): what is clear lets
+                        // the cliff behind show through it, a little.
+                        let transmission = mix(0.78, 0.085, clamp((sheet_colour.r - 0.32) / 0.56, 0.0, 1.0));
+                        let alpha = (0.3 + 0.7 * (1.0 - transmission)) * sides;
                         return vec4f(colour * light * 1.4, alpha);
                     }
                     if (properties.mode < 1.5) {
@@ -167,6 +193,14 @@
                             discard;
                         }
                         return vec4f(vec3f(0.72, 0.83, 0.80) * light * 1.5, alpha);
+                    }
+                    if (properties.mode > 2.5) {
+                        // A droplet: round, sunlit.
+                        let r = length(uv);
+                        if (r > 1.0) {
+                            discard;
+                        }
+                        return vec4f(vec3f(0.76, 0.88, 0.88) * light * 1.5, 0.85 * (1.0 - smoothstep(0.6, 1.0, r)));
                     }
                     // The spray: a soft puff, wisps in it, fading in and out over its life.
                     let r = length(uv);

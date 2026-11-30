@@ -60,11 +60,12 @@ use fyrox::{graph::SceneGraph, material::MaterialResourceExtension};
 
 /// Which forest grows, unless WILDERNESS_SEED says otherwise: the start in the open, under the sky
 /// to see the rain and snow come down and the snow build up, Fern River and the falls across it to
-/// the north; a stream 15 m off and a pond 21 m, with their bank grasses; eleven birches, oaks and
-/// rowans within 30 m to turn with the seasons, and five spruces, pines and firs within 20 m for
-/// the snow to lie on. (Seeds 299, 143, 67, 28, 18 and 6 grow forests of their own round the same
-/// falls with WILDERNESS_SEED.)
-pub const SEED: u64 = 333;
+/// the north; a stream 16 m off and a pond 22 m, with their bank grasses; eleven birches, oaks and
+/// rowans within 30 m to turn with the seasons, and eight spruces, pines and firs within 20 m for
+/// the snow to lie on. It also sets the cliff's fractures and texture, its vines, the river's
+/// plants and the falls' foam and droplets, as plant_life's Fern Falls seed does. (Seeds 361, 436,
+/// 333, 299 and 143 grow forests of their own round the same falls with WILDERNESS_SEED.)
+pub const SEED: u64 = 449;
 /// Light from the sky on the side of things the sun is not on.
 const AMBIENT: Color = Color::opaque(128, 136, 146);
 /// The sun: warm, in the afternoon.
@@ -289,11 +290,14 @@ impl Wilderness {
         let mut bare = Material::standard();
         bare.set_property("diffuseColor", GROUND);
         self.ground = terrain.build_ground(&mut scene.graph, &MaterialResource::new_embedded(bare));
-        let rock = crate::cliff::material();
+        let rock = crate::cliff::material(seed());
         self.cliff = crate::cliff::build(&mut scene.graph, &terrain, &rock);
+        // What clings to the cliff and grows under the river, as plant_life's Fern Falls.
+        crate::cliff::vines(&mut scene.graph, &terrain, seed());
+        crate::river_plants::build(&mut scene.graph, &terrain, seed());
         build_walls(&mut scene.graph);
         self.water = Water::build(&mut scene, &terrain);
-        self.falls = crate::falls::Falls::build(&mut scene, &terrain);
+        self.falls = crate::falls::Falls::build(&mut scene, &terrain, seed());
         let stones = crate::bed::lay_gravel(&mut scene, &self.water.surfaces, &terrain, seed());
         Log::info(format!("Gravel: {stones} stones embedded in the channels' beds"));
         Log::info(format!(

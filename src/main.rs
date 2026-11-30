@@ -21,6 +21,7 @@ mod bed;
 mod cliff;
 mod day;
 mod falls;
+mod river_plants;
 mod flashlight;
 mod floor;
 mod forest;

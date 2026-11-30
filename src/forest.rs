@@ -354,7 +354,7 @@ fn waterside(seed: u64, terrain: &Terrain, glades: &Thicket) -> Vec<Tree> {
         let mut side = (random.unit() < 0.5) as usize;
         while along < total {
             let i = channel.distances.partition_point(|&d| d < along).min(channel.points.len() - 1);
-            let outward = crate::terrain::side_of(&channel.points, i) * if side == 0 { -1.0 } else { 1.0 };
+            let outward = channel.outward(i, side);
             let edge = channel.points[i] + outward * channel.waterlines[i][side];
             let count = 1 + (random.unit() * 3.0) as usize;
             group(&mut trees, &mut random, edge, outward, count, &mut stand);
@@ -384,14 +384,15 @@ fn waterside(seed: u64, terrain: &Terrain, glades: &Thicket) -> Vec<Tree> {
             }
         }
     }
-    // Willows on the river's open stretches, here and there, where the canopy is thin.
+    // Willows on the river's open stretches, here and there, where the canopy is thin: on its far
+    // shore (its right bank, looking downstream), the near bank under the cliff bare.
     let river = &terrain.channels[0];
     let total = *river.distances.last().expect("a channel has points");
     let mut along = random.between(10.0, 40.0);
     while along < total {
         let i = river.distances.partition_point(|&d| d < along).min(river.points.len() - 1);
-        let side = (random.unit() < 0.5) as usize;
-        let outward = crate::terrain::side_of(&river.points, i) * if side == 0 { -1.0 } else { 1.0 };
+        let side = 0;
+        let outward = river.outward(i, side);
         let edge = river.points[i] + outward * river.waterlines[i][side];
         if glades.at(edge.x, edge.y) < 0.45 {
             for _ in 0..4 {

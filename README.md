@@ -13,11 +13,16 @@ you walk.
 ## Features
 
 - **Terrain and water** – Fern Falls: a plateau climbing from the west at a quarter grade to
-  30.5 m, its stratified cliff (textured as plant_life's weathered stone and soil seams) with a
-  ledge path along its foot; Fern River, 15 m wide and 3.6 m deep, its banks tapering into it,
-  a ford at the plateau's low western end; the waterfall, its stream crossing the plateau to the
-  lip and falling 30 m in a sheet of whitewater, foam and spray where it lands. Streams that rise
-  at springs and join the river, and ponds; channels and banks carved after plant_life's tools.
+  30.5 m, its stratified cliff (ledges, fractures and bluffs; textured as plant_life's weathered
+  stone with soil seams, moss and wet rock by the falls; vines on its upper face, fallen slabs at
+  its foot) with a ledge path along its foot; Fern River, about 15 m wide and 4.2 m deep, its
+  banks tapering into it, water-crowfoot and pondweed under its water, a ford at the plateau's
+  low western end; the upper river crossing the plateau, 11.5 m wide and 6 m deep with steep
+  sides, narrowing through a quiet lip pool to the falls, which fall 30 m in a ballistic sheet,
+  clear at the lip and whitewater below, with foam, spray and droplets where they land; still
+  pools in the plateau's and the riverbank's hollows, filled to where they would spill. Streams
+  that rise at springs and join the river, and ponds; channels and banks carved after
+  plant_life's tools.
   The water flows,
   refracts the bed beneath it, reflects the sky, lamps and moon, and ripples round rocks and
   your legs.
@@ -75,7 +80,7 @@ Set through environment variables, e.g. `WILDERNESS_SEED=7 WILDERNESS_WEATHER=sn
 
 | Variable | Effect |
 | --- | --- |
-| `WILDERNESS_SEED=<n>` | Grow a different forest round Fern Falls (default 333) |
+| `WILDERNESS_SEED=<n>` | Grow a different forest round Fern Falls (default 449) |
 | `WILDERNESS_FULLSCREEN=1` | Fill the screen (windowed by default) |
 | `WILDERNESS_SPAWN=<x>,<z>` | Start at this point, in meters |
 | `WILDERNESS_VIEW=<yaw>,<pitch>` | Start with the view turned so, in degrees |

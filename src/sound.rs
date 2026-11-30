@@ -239,7 +239,8 @@ mod tests {
         // The river's first source is on the river, at its water, beside the player; the next
         // two up and down it.
         let (nearest, loudness) = sources[0];
-        assert!((Vector2::new(nearest.x, nearest.z) - river.points[middle]).norm() < 1.5, "{nearest:?}");
+        // (Its width varies, so the nearest of its points by its banks can be a few meters along.)
+        assert!((Vector2::new(nearest.x, nearest.z) - river.points[middle]).norm() < 4.0, "{nearest:?}");
         assert!((nearest.y - river.water(middle) - 0.2).abs() < 0.05);
         assert!((0.3..=1.0).contains(&loudness));
         for (up_or_down, _) in &sources[1..3] {

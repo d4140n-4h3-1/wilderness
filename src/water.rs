@@ -28,7 +28,7 @@
 //! lays it (see [`basin`]), their ripples slower and lower and their foam less, as plant_life's
 //! sample sets them; each spring's stream is joined to it as the stream is to the river.
 
-use crate::terrain::{BASIN_WATER, Basin, Channel, Terrain, side_of};
+use crate::terrain::{BASIN_WATER, Basin, Channel, Current, Terrain, side_of};
 use fyrox::core::math::TriangleDefinition;
 use fyrox::{
     asset::untyped::ResourceKind,
@@ -343,6 +343,9 @@ impl Water {
             };
             let material = water_material(&shader, STREAM_REFLECTION);
             material.data_ref().set_property("confluences", confluences);
+            if channel.current != Current::Fall {
+                material.data_ref().set_property("extinction", FRESHWATER);
+            }
             stream.build(scene, channel.name, &material);
             ribbons.push(Ribbon::new(&stream, material, STREAM_ROLL));
             surfaces.push(stream.corners());
@@ -372,8 +375,22 @@ impl Water {
             pools.iter().filter(|(b, _)| b.is_spring()).map(|(b, _)| format!("({:.0}, {:.0})", b.center.x, b.center.y)).collect::<Vec<_>>().join(", "),
             pools.iter().filter(|(b, _)| !b.is_spring()).map(|(b, _)| format!("({:.0}, {:.0})", b.center.x, b.center.y)).collect::<Vec<_>>().join(", "),
         ));
+        // The still water in the hollows of the plateau and the riverbank, as a pond's.
+        if let Some(spilled) = spill_pools(&terrain.pools) {
+            let material = water_material(&shader, POND_REFLECTION);
+            {
+                let mut material = material.data_ref();
+                material.set_property("waveStrength", POND_ACTIVITY.0);
+                material.set_property("foamStrength", POND_ACTIVITY.1);
+                material.set_property("extinction", FRESHWATER);
+            }
+            Log::info(format!("Water: spill-level pools, {:.0} m² of them", spilled.area()));
+            spilled.build(scene, "Spill-level pools", &material);
+            ribbons.push(Ribbon::new(&spilled, material, POND_ROLL));
+        }
         // The river is told of every junction (the shader takes eight).
         river_material.data_ref().set_property("confluences", junctions.iter().take(8).copied().collect::<Vec<_>>());
+        river_material.data_ref().set_property("extinction", FRESHWATER);
         river.build(scene, terrain.channels[0].name, &river_material);
         ribbons.push(Ribbon::new(&river, river_material, RIVER_ROLL));
         surfaces.insert(0, river.corners());
@@ -450,6 +467,12 @@ impl Water {
 /// plant_life's `set_refraction_strength(1.0)` and `set_reflection_strength`, which have the
 /// renderer copy the lit opaque scene before the forward pass for the water to bend the view of
 /// its bed through, and to trace its reflections in.
+/// How much light each meter of Fern Falls' water takes out, red, green and blue: plant_life's
+/// "Freshwater absorption and scatter" (eeb58c9) - its absorption, (1 - its colour (0.26, 0.72,
+/// 0.77)) times its density 0.30, and its sediment's scattering, its colour (0.51, 0.67, 0.59)
+/// times its density 0.11, out of the view straight through.
+const FRESHWATER: Vector3<f32> = Vector3::new(0.74 * 0.30 + 0.51 * 0.11, 0.28 * 0.30 + 0.67 * 0.11, 0.23 * 0.30 + 0.59 * 0.11);
+
 fn water_material(shader: &ShaderResource, mirror: f32) -> MaterialResource {
     let mut material = Material::from_shader(shader.clone());
     material.set_property("sceneColorWeight", 1.0f32);
@@ -544,30 +567,115 @@ impl Surface {
     }
 }
 
-/// The ribbon along the whole of `channel`, at its water's height: a pair of points across it at
-/// each of its points, its right edge then its left, each at its bank's waterline and on under
-/// the bank.
+/// The ribbon along the whole of `channel`, at its water's height: a row of points across it at
+/// each of its points, from its right edge to its left, each edge at its bank's waterline and on
+/// under the bank. A stream runs as fast across its width: a pair of points. Fern River and the
+/// upper river run fastest in their middles, as plant_life's prototype's `_FLOW_SPEED` fields: a
+/// point every meter or so across, each with its own speed.
 fn ribbon(channel: &Channel) -> Surface {
     let points = &channel.points;
     let under = channel.under_banks();
-    let mut vertices = Vec::with_capacity(points.len() * 2);
+    let columns = match channel.current {
+        Current::Fall => 1,
+        _ => (2.0 * channel.half_width).ceil().max(4.0) as u32,
+    };
+    let stride = columns + 1;
+    let mut vertices = Vec::with_capacity(points.len() * stride as usize);
     for (i, &p) in points.iter().enumerate() {
         let left = side_of(points, i);
         let [right_line, left_line] = channel.waterlines[i];
         let (right, left_reach) = (right_line + under, left_line + under);
         let y = channel.water(i);
-        let flow = Vector2::new(channel.speed(i), channel.slopes[i]);
-        for (at, across) in [(p - left * right, 0.0), (p + left * left_reach, right + left_reach)] {
+        for k in 0..stride {
+            let share = k as f32 / columns as f32;
+            let across = (right + left_reach) * share;
+            let at = p + left * (across - right);
+            // (Never quite still: the shader carries its ripples by it.)
+            let speed = channel.speed_at(i, at.x, at.y).max(0.05);
+            let flow = Vector2::new(speed, channel.slopes[i]);
             vertices.push(Vert { position: Vector3::new(at.x, y, at.y), uv: Vector2::new(channel.distances[i], across), flow });
         }
     }
     let triangles = (0..points.len() as u32 - 1)
         .flat_map(|i| {
-            let (a, b, c, d) = (2 * i, 2 * i + 1, 2 * i + 2, 2 * i + 3);
-            [[a, b, c], [b, d, c]]
+            (0..columns).flat_map(move |k| {
+                let (a, b) = (i * stride + k, i * stride + k + 1);
+                let (c, d) = (a + stride, b + stride);
+                [[a, b, c], [b, d, c]]
+            })
         })
         .collect();
     Surface { vertices, triangles }
+}
+
+/// The pools' water, as the tool's `add_terrain_pools` lays it: each of the ground's triangles
+/// with a pool's water over a corner cut at that level, the part under it kept, 2 mm over the
+/// water's level; its flow coordinates its place in meters. Still. None if there are none.
+fn spill_pools(pools: &crate::terrain::Pools) -> Option<Surface> {
+    let n = pools.across;
+    let half = crate::terrain::half_size();
+    let spacing = 2.0 * half / (n.max(2) - 1) as f32;
+    let place = |k: usize| Vector2::new(-half + (k % n) as f32 * spacing, -half + (k / n) as f32 * spacing);
+    let mut vertices = Vec::new();
+    let mut triangles = Vec::new();
+    let mut indices: HashMap<(i64, i64, i64), u32> = HashMap::new();
+    for j in 0..n.saturating_sub(1) {
+        for i in 0..n - 1 {
+            let (a, b, c, d) = (j * n + i, j * n + i + 1, (j + 1) * n + i, (j + 1) * n + i + 1);
+            for triangle in [[a, c, b], [b, c, d]] {
+                let mut candidates: Vec<f32> = triangle.iter().map(|&k| pools.levels[k]).filter(|l| !l.is_nan()).collect();
+                candidates.sort_by(f32::total_cmp);
+                candidates.dedup();
+                for level in candidates {
+                    let mut polygon = Vec::new();
+                    for e in 0..3 {
+                        let (p, q) = (triangle[e], triangle[(e + 1) % 3]);
+                        let (above_p, above_q) = (pools.heights[p] >= level, pools.heights[q] >= level);
+                        if !above_p {
+                            polygon.push(place(p));
+                        }
+                        if above_p != above_q {
+                            let factor = (level - pools.heights[p]) / (pools.heights[q] - pools.heights[p]);
+                            polygon.push(place(p).lerp(&place(q), factor));
+                        }
+                    }
+                    let mut face: Vec<u32> = Vec::new();
+                    for point in polygon {
+                        let key = ((point.x * 1e4).round() as i64, (point.y * 1e4).round() as i64, (level * 1e4).round() as i64);
+                        let index = *indices.entry(key).or_insert_with(|| {
+                            vertices.push(Vert {
+                                position: Vector3::new(point.x, level + 0.002, point.y),
+                                uv: point,
+                                flow: Vector2::zeros(),
+                            });
+                            vertices.len() as u32 - 1
+                        });
+                        if !face.contains(&index) {
+                            face.push(index);
+                        }
+                    }
+                    // (Convex: a triangle cut by a level. A fan.)
+                    for k in 1..face.len().saturating_sub(1) {
+                        triangles.push([face[0], face[k], face[k + 1]]);
+                    }
+                }
+            }
+        }
+    }
+    (!triangles.is_empty()).then_some(Surface { vertices, triangles })
+}
+
+impl Surface {
+    /// How much water it covers, in square meters.
+    fn area(&self) -> f32 {
+        self.triangles
+            .iter()
+            .map(|t| {
+                let [a, b, c] = t.map(|i| self.vertices[i as usize].xz());
+                0.5 * ((b - a).perp(&(c - a))).abs()
+            })
+            .sum()
+    }
 }
 
 /// A basin's water, as the tool's `create_basin` lays it: level, a fan from its middle out to
@@ -801,7 +909,7 @@ mod tests {
     #[test]
     fn steeper_water_runs_faster() {
         let terrain = Terrain::new(1);
-        for channel in &terrain.channels {
+        for channel in terrain.channels.iter().filter(|c| c.current == Current::Fall) {
             for i in 0..channel.points.len() {
                 for j in 0..channel.points.len() {
                     if channel.slopes[i] > channel.slopes[j] + 1e-4 {
@@ -810,10 +918,21 @@ mod tests {
                 }
             }
         }
-        // Fern River lies level, as the prototype's: the slowest pace.
+        // Fern River runs as the prototype's: a little under a meter a second in its middle,
+        // slack at its banks, quicker where the falls land.
         let river = &terrain.channels[0];
-        let middle = river.speed(river.points.len() / 2);
-        assert!((middle - crate::terrain::SLOWEST).abs() < 1e-4, "the river runs at {middle} m/s");
+        let middle = river.speed(river.points.len() / 4);
+        assert!((0.85..1.0).contains(&middle), "the river runs at {middle} m/s");
+        let x = 40.0;
+        assert!(crate::terrain::river_current(x, crate::terrain::river_north(x) + 0.5) < 0.05);
+        let landing = crate::terrain::cliff_z(crate::terrain::FALL_X) - crate::terrain::landing_out();
+        let across = crate::terrain::river_north(crate::terrain::FALL_X) - landing;
+        let elsewhere = crate::terrain::river_current(x, crate::terrain::river_north(x) - across);
+        assert!(crate::terrain::river_current(crate::terrain::FALL_X + 2.0, landing) > 1.4 * elsewhere);
+        // The upper river: the falls' discharge, fastest through its narrows at the lip.
+        let upper = terrain.channels.iter().find(|c| c.falls).expect("an upper river");
+        let (lip, wide) = (upper.speed(upper.points.len() - 1), upper.speed(upper.points.len() - 40));
+        assert!(lip > 3.0 && wide < 1.6 && wide > 0.9, "{lip} at the lip, {wide} upstream");
     }
 
     #[test]

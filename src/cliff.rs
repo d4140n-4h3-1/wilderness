@@ -7,6 +7,7 @@
 //! out of sight; the face is solid underfoot and to the touch.
 
 use crate::terrain::{self, Terrain};
+use std::f32::consts::{PI, TAU};
 use fyrox::{
     asset::untyped::ResourceKind,
     core::{
@@ -50,14 +51,44 @@ const PER_METER: f32 = 4.0;
 /// How long a piece of the face is, in meters: each its own mesh, culled out of view.
 const PIECE: f32 = 54.0;
 
-/// How far out of the cliff line the face stands at `x`, height `z`: the prototype's strata,
-/// joints and ledges, easing off at the top and the foot. Positive into the cliff.
-fn relief(x: f32, z: f32, foot: f32, top: f32) -> f32 {
+/// The prototype's `cliff_relief` (e1cae33): hard beds standing out as ledges over the softer
+/// seams under them, which are cut back; steep fractures setting the face back in blocks.
+/// Positive into the cliff. (Its beds repeated every [`SEAM_REPEAT`] meters up ours, each repeat's
+/// ledges running on and off along it at a phase of its own.)
+fn cliff_relief(x: f32, z: f32, phase: f32) -> f32 {
     let bedding = z - bed_height(x, 0.0);
-    let strata = (5.7 * bedding).cos() + 0.35 * (10.9 * bedding + 0.28 * (x * 0.68).sin()).cos();
-    let joints = 0.045 * (x * 2.9 + 0.5 * z).sin() + 0.026 * (x * 4.1 - 2.9 * z).sin();
-    let ledge = 0.10 * strata + joints + 0.09 * (x * 0.91 + z * 1.8).sin();
-    ledge * ((top - z) * 2.4).clamp(0.0, 1.0) * ((z - foot) * 2.4).clamp(0.0, 1.0)
+    let mut ledges = 0.0;
+    for repeat in 0..4 {
+        for (index, &(elevation, thickness)) in SEAMS.iter().enumerate() {
+            let seam = (bedding - elevation - repeat as f32 * SEAM_REPEAT) / thickness;
+            if seam.abs() > 3.3 {
+                continue;
+            }
+            let recess = (1.0 - seam.abs() * 0.73).clamp(0.0, 1.0);
+            let ledge = (1.0 - (seam - 1.85).abs() * 0.70).clamp(0.0, 1.0);
+            let index = (index + SEAMS.len() * repeat) as f32;
+            let continuity = 0.52 + 0.43 * (x * 0.55 + 3.81 * index + 0.58 * (x * 0.93).cos() + phase).sin();
+            ledges += continuity * (0.22 * recess - 0.49 * ledge);
+        }
+    }
+    let fault = x + 0.42 * z + 0.28 * (z * 1.1 + x * 0.32).sin();
+    let block = (((fault * 1.7 + 0.75 * (x * 0.68).cos() + phase).sin() + 0.1) * 2.7).clamp(0.0, 1.0);
+    ledges + 0.27 * (block - 0.5) + 0.13 * (x * 0.66 + z * 0.59).sin()
+}
+
+/// How far out of the cliff line the face stands at `x`, height `z`, from its foot `foot` to its
+/// top `top`, as the prototype's stratified cliff: its ledges and fractures, easing off at the
+/// top and the foot; the bluffs standing out or cut back up its middle; its top on the rim the
+/// bluffs move; and kept within a little of its line for a head's height over the ledge, so the
+/// way along the ledge stays clear. Positive into the cliff.
+fn relief(x: f32, z: f32, foot: f32, top: f32, phase: f32) -> f32 {
+    let v = ((z - foot) / (top - foot).max(1e-3)).clamp(0.0, 1.0);
+    let ledge = cliff_relief(x, z, phase) * ((top - z) * 2.0).clamp(0.0, 1.0) * ((z - foot) * 2.0).clamp(0.0, 1.0);
+    // (Never further in than the ground's step behind it allows.)
+    let ledge = ledge.min(terrain::LEDGES_IN);
+    let face = (terrain::bluff_offset(x, v) - terrain::bluff_offset(x, 1.0) * v) * (v * 3.3).clamp(0.0, 1.0);
+    let face = face.max(-0.28 - 1.6 * ((z - foot - 1.75) / 1.35).clamp(0.0, 1.0));
+    terrain::rim(x) * v + face + ledge
 }
 
 /// The prototype's bedding planes (its `bed_height`): the plane at `elevation`, dipping and
@@ -67,8 +98,8 @@ fn bed_height(x: f32, elevation: f32) -> f32 {
 }
 
 /// The face's place at `x`, height `z` (from its foot `foot` to its top `top`), in the world.
-fn face(x: f32, z: f32, foot: f32, top: f32) -> Vector3<f32> {
-    Vector3::new(x, z, terrain::cliff_z(x) + relief(x, z, foot, top))
+fn face(x: f32, z: f32, foot: f32, top: f32, phase: f32) -> Vector3<f32> {
+    Vector3::new(x, z, terrain::cliff_z(x) + relief(x, z, foot, top, phase))
 }
 
 /// How tall the face has to be, at the least, to be drawn: lower - at the ford, where the bank
@@ -79,6 +110,8 @@ const LEAST_FACE: f32 = 0.5;
 /// pieces.
 pub fn build(graph: &mut Graph, terrain: &Terrain, material: &MaterialResource) -> Vec<Handle<Node>> {
     let half = terrain::half_size();
+    let phase = terrain.fracture_phase;
+    let face = |x: f32, z: f32, foot: f32, top: f32| face(x, z, foot, top, phase);
     let pieces = (2.0 * half / PIECE).ceil() as usize;
     let mut meshes = Vec::new();
     for p in 0..pieces {
@@ -103,7 +136,7 @@ pub fn build(graph: &mut Graph, terrain: &Terrain, material: &MaterialResource) 
             continue;
         }
         let rows = ((tallest + 0.3) * PER_METER).ceil().max(2.0) as usize;
-        let mut vertices = Vec::with_capacity((columns + 1) * (rows + 1));
+        let mut vertices = Vec::with_capacity((columns + 1) * (rows + 2));
         for j in 0..=rows {
             for (i, &(foot, top)) in spans.iter().enumerate() {
                 let x = left + (right - left) * i as f32 / columns as f32;
@@ -130,6 +163,15 @@ pub fn build(graph: &mut Graph, terrain: &Terrain, material: &MaterialResource) 
                 });
             }
         }
+        // And its top, capped back to where the plateau's ground steps up behind it, so that
+        // nothing shows between them from above.
+        for (i, &(_, top)) in spans.iter().enumerate() {
+            let x = left + (right - left) * i as f32 / columns as f32;
+            let at = Vector3::new(x, top, terrain::cliff_z(x) + terrain::step(x) + 0.05);
+            let uv = Vector2::new((x + half) / (2.0 * half), 1.0 - (top - TEXTURE_BOTTOM) / TEXTURE_HEIGHT);
+            vertices.push(StaticVertex { position: at, tex_coord: uv, normal: Vector3::y(), tangent: Vector4::new(1.0, 0.0, 0.0, 1.0) });
+        }
+        let rows = rows + 1;
         let stride = columns + 1;
         let mut triangles = Vec::with_capacity(columns * rows * 2);
         for j in 0..rows {
@@ -156,12 +198,133 @@ pub fn build(graph: &mut Graph, terrain: &Terrain, material: &MaterialResource) 
     meshes
 }
 
+/// Where the prototype's vines hang from, along its 78 m of cliff (`cliff_vines.py`, e1cae33): in
+/// groups off the exposed fissures either side of the falls' wet slot. Tiled along ours.
+const VINE_ANCHORS: [f32; 12] = [-21.7, -15.2, -10.5, -7.1, -5.1, 5.0, 7.0, 10.0, 13.6, 18.0, 24.5, 29.0];
+/// How high the prototype's cliff is where its vines hang: they start from 0.16 to 3.06 m under
+/// its top, as here.
+const PROTOTYPE_TOP: f32 = 8.86;
+
+/// Puts the vines clinging to the cliff's upper face into `graph`, from `seed`, as the
+/// prototype's: in groups of six to ten strands, each a thin stem wandering down the face just
+/// off it, tapering, leaves out from it every other step, now and then a second, younger one.
+/// Not where the cliff is low (the ramp's western end), nor by the falls. Returns their meshes.
+pub fn vines(graph: &mut Graph, terrain: &Terrain, seed: u64) -> Vec<Handle<Node>> {
+    use crate::river_plants::{Parts, plain};
+    let mut random = crate::random::Random(seed ^ 0x17a3);
+    let half = terrain::half_size();
+    let phase = terrain.fracture_phase;
+    let tiles = (half / terrain::PROTOTYPE_WIDTH).ceil() as i32 + 1;
+    let pieces = (2.0 * half / PIECE).ceil() as usize;
+    let mut placed: Vec<Parts> = (0..pieces).map(|_| Parts::default()).collect();
+    let mut strands = 0;
+    for tile in -tiles..=tiles {
+        for anchor in VINE_ANCHORS {
+            let anchor = anchor + tile as f32 * terrain::PROTOTYPE_WIDTH;
+            if anchor.abs() > half - 2.0 || (anchor - terrain::FALL_X).abs() < 4.5 {
+                continue;
+            }
+            let (foot, top) = (terrain.cliff_foot(anchor), terrain.cliff_top(anchor));
+            if top - foot < 6.0 {
+                continue;
+            }
+            let parts = &mut placed[(((anchor + half) / PIECE) as usize).min(pieces - 1)];
+            for strand in 0..6 + (random.unit() * 5.0) as usize {
+                let x0 = anchor + random.between(-0.57, 0.57);
+                let wander = random.between(0.0, TAU);
+                let length = random.between(1.05, 3.5);
+                let start = top - (PROTOTYPE_TOP - random.between(5.8, 8.7));
+                let mut previous: Option<u32> = None;
+                strands += 1;
+                // A leaf off the stem at `center` (the prototype's coordinates: y toward the
+                // cliff), its raised midrib catching the light off the river.
+                let leaf = |parts: &mut Parts, center: Vector3<f32>, length: f32, direction: f32, random: &mut crate::random::Random| {
+                    let forward = Vector3::new(0.70 * direction, -0.26, -0.57).normalize() * length;
+                    let wide = Vector3::new(forward.z, -0.12 * length, -forward.x) * 0.62;
+                    let base = parts.points.len() as u32;
+                    parts.points.extend([
+                        center,
+                        center + forward * 0.40 + wide,
+                        center + forward,
+                        center + forward * 0.40 - wide,
+                        center + forward * 0.43 + Vector3::new(0.0, -0.025, 0.0),
+                    ]);
+                    for edge in 0..4 {
+                        let slot = [1, 1, 2][(random.unit() * 3.0) as usize % 3];
+                        parts.faces.push(([base + edge, base + (edge + 1) % 4, base + 4], slot));
+                    }
+                };
+                for index in 0..36 {
+                    let distance = length * index as f32 / 35.0;
+                    let z = start - distance;
+                    if z < foot + 2.35 {
+                        break;
+                    }
+                    let x = x0 + 0.14 * (wander + distance * 1.9).sin() + 0.065 * (wander * 3.0 + distance * 5.0).sin();
+                    let (foot, top) = (terrain.cliff_foot(x), terrain.cliff_top(x));
+                    if z > top {
+                        if previous.is_some() {
+                            break;
+                        }
+                        continue;
+                    }
+                    // On the face, just off it (toward the river: the prototype's -y).
+                    let hit = face(x, z, foot, top, phase);
+                    let off = 0.11 + 0.07 * (distance * 1.8 + wander).sin().powi(2);
+                    let center = Vector3::new(hit.x, hit.z - off, hit.y);
+                    let base = parts.points.len() as u32;
+                    let radius = 0.026 - 0.017 * index as f32 / 35.0;
+                    for side in 0..4 {
+                        let angle = side as f32 * PI / 2.0;
+                        parts.points.push(center + Vector3::new(angle.cos() * radius, angle.sin() * radius, 0.0));
+                    }
+                    if let Some(previous) = previous {
+                        for side in 0..4u32 {
+                            let end = (side + 1) % 4;
+                            parts.quad([previous + side, previous + end, base + end, base + side], 0);
+                        }
+                    }
+                    previous = Some(base);
+                    if index % 2 == 1 {
+                        let direction = if (index / 2 + strand) % 2 == 0 { 1.0 } else { -1.0 };
+                        let scale = 1.0 - 0.35 * index as f32 / 35.0;
+                        let size = random.between(0.16, 0.31) * scale;
+                        leaf(parts, center, size, direction, &mut random);
+                        if random.unit() < 0.62 {
+                            let size = random.between(0.13, 0.23) * scale;
+                            leaf(parts, center + Vector3::new(0.0, -0.045, 0.012), size, -direction, &mut random);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let materials = [plain([0.055, 0.031, 0.014]), plain([0.065, 0.165, 0.029]), plain([0.14, 0.25, 0.045])];
+    let mut meshes = Vec::new();
+    for parts in placed {
+        let surfaces: Vec<_> = parts
+            .surfaces(3, crate::river_plants::to_world)
+            .into_iter()
+            .zip(&materials)
+            .filter_map(|(data, material)| {
+                data.map(|data| SurfaceBuilder::new(SurfaceResource::new_embedded(data)).with_material(material.clone()).build())
+            })
+            .collect();
+        if surfaces.is_empty() {
+            continue;
+        }
+        meshes.push(MeshBuilder::new(BaseBuilder::new().with_name("Cliff vines").with_cast_shadows(false)).with_surfaces(surfaces).build(graph).to_base());
+    }
+    Log::info(format!("Cliff vines: {strands} strands on the upper face"));
+    meshes
+}
+
 /// The face's material: the prototype's weathered stone and soil, made here (see
 /// [`texture_maps`]); plain, should its textures not be made.
-pub fn material() -> MaterialResource {
+pub fn material(seed: u64) -> MaterialResource {
     let mut material = Material::standard();
     let started = std::time::Instant::now();
-    match texture_maps() {
+    match texture_maps(seed) {
         Ok(maps) => {
             Log::info(format!("The cliff's textures made in {:.2} s", started.elapsed().as_secs_f32()));
             for (name, png) in [("diffuseTexture", maps.0), ("normalTexture", maps.1), ("roughnessTexture", maps.2)] {
@@ -208,18 +371,21 @@ impl Lattice {
 /// The prototype's cross-section of weathered stone and exposed soil (`cliff_textures.py`), over
 /// the whole cliff's width and height: as PNG files, its colour (sRGB), its normals and its
 /// roughness. Mottling, grit and flecks in cool stone; seams of brown soil along the bedding
-/// planes where the stone is worn back; dark cracks along the joints; faint bedding lines.
-pub fn texture_maps() -> Result<(Vec<u8>, Vec<u8>, Vec<u8>), String> {
+/// planes where the stone is worn back; dark cracks along the joints; faint bedding lines; moss
+/// low on the face and in the seams, and the rock darker and smoother where it stays damp - low
+/// down by the river, and in the falls' spray (plant_life e1cae33). Its noise drawn from `seed`.
+pub fn texture_maps(seed: u64) -> Result<(Vec<u8>, Vec<u8>, Vec<u8>), String> {
     let half = terrain::half_size();
     let (width_m, height_m) = (2.0 * half, TEXTURE_HEIGHT);
     let (width, height) = ((width_m * TEXELS_PER_METER) as usize, (height_m * TEXELS_PER_METER) as usize);
     // Each noise its own lattice, scaled as the prototype's, in meters.
     let scaled = |seed: u64, sx: f32, sz: f32| (Lattice::new(seed, (width_m * sx) as usize + 3, (height_m * sz) as usize + 3), sx, sz);
-    let mottling = scaled(291, 0.58, 1.65);
-    let grit = scaled(292, 12.0, 13.0);
-    let flecks = scaled(293, 31.0, 39.0);
-    let erosion = scaled(294, 0.36, 0.94);
-    let joints = scaled(295, 1.9, 0.52);
+    let mottling = scaled(seed ^ 291, 0.58, 1.65);
+    let grit = scaled(seed ^ 292, 12.0, 13.0);
+    let flecks = scaled(seed ^ 293, 31.0, 39.0);
+    let erosion = scaled(seed ^ 294, 0.36, 0.94);
+    let joints = scaled(seed ^ 295, 1.9, 0.52);
+    let moss_field = scaled(seed ^ 296, 0.68, 1.8);
     let sample = |(lattice, sx, sz): &(Lattice, f32, f32), gx: f32, gz: f32| lattice.at(gx * sx, gz * sz);
     // Each texel's relief (for its normal), colour and roughness, row 0 the top.
     let mut relief = vec![0.0f32; width * height];
@@ -236,7 +402,7 @@ pub fn texture_maps() -> Result<(Vec<u8>, Vec<u8>, Vec<u8>), String> {
     std::thread::scope(|scope| {
         let chunks = relief.chunks_mut(rows_per * width).zip(colour.chunks_mut(rows_per * width * 3)).zip(rough.chunks_mut(rows_per * width));
         for (chunk, ((relief, colour), rough)) in chunks.enumerate() {
-            let (mottling, grit, flecks, erosion, joints) = (&mottling, &grit, &flecks, &erosion, &joints);
+            let (mottling, grit, flecks, erosion, joints, moss_field) = (&mottling, &grit, &flecks, &erosion, &joints, &moss_field);
             scope.spawn(move || {
                 for (k, texel) in relief.iter_mut().enumerate() {
                     let (row, col) = (chunk * rows_per + k / width, k % width);
@@ -247,7 +413,8 @@ pub fn texture_maps() -> Result<(Vec<u8>, Vec<u8>, Vec<u8>), String> {
                     let g = sample(grit, gx, gz);
                     let f = sample(flecks, gx, gz);
                     let eroded = z + 0.24 * (m - 0.5);
-                    let exposed = ((sample(erosion, gx, gz) - 0.19) / 0.38).clamp(0.0, 1.0);
+                    let worn = sample(erosion, gx, gz);
+                    let exposed = ((worn - 0.19) / 0.38).clamp(0.0, 1.0);
                     let mut soil = 0.0f32;
                     for repeat in 0..((height_m / SEAM_REPEAT).ceil() as usize + 1) {
                         for &(elevation, thickness) in &SEAMS {
@@ -261,13 +428,21 @@ pub fn texture_maps() -> Result<(Vec<u8>, Vec<u8>, Vec<u8>), String> {
                     let j = sample(joints, gx + 0.6 * (z * 0.41).sin() / 1.9, gz);
                     let cracks = (1.0 - (j - 0.57).abs() * 28.0).clamp(0.0, 1.0) * (1.0 - soil);
                     let bedding = 0.5 + 0.5 * ((z - bed_height(x, 0.0)) * 24.0).sin();
-                    let shade = (1.0 - 0.34 * cracks) * (0.89 + 0.11 * bedding);
-                    let c = blend(stone, dirt, soil);
+                    let shade = (1.0 - 0.34 * cracks) * (0.95 + 0.05 * bedding);
+                    let c = blend(stone, dirt, soil).map(|v| v * shade);
+                    // Moss, where it is damp low down and in the soil seams.
+                    let damp_base = (-((z - 0.34) / 1.62).powi(2)).exp();
+                    let moss = ((sample(moss_field, gx, gz) - 0.56) * 2.8).clamp(0.0, 1.0) * (0.55 * damp_base + 0.35 * soil);
+                    let c = blend(c, [0.23, 0.31, 0.14], moss);
+                    // Wet by the river, and in the falls' spray, more where the stone is worn.
+                    let spray = (-((x - terrain::FALL_X + 0.21 * (z * 1.4).sin()) / (2.8 + 0.8 * worn)).powi(2)).exp();
+                    let wet = damp_base.max(spray * (0.40 + 0.55 * worn));
+                    let darker = 1.0 - 0.34 * wet * (0.55 + 0.45 * m);
                     for (o, v) in colour[k * 3..k * 3 + 3].iter_mut().zip(c) {
-                        *o = to_srgb(v * shade);
+                        *o = to_srgb(v * darker);
                     }
                     *texel = 0.022 * m + 0.010 * g + 0.003 * f - 0.034 * soil - 0.015 * cracks + 0.006 * bedding * (1.0 - soil);
-                    rough[k] = ((0.71 + 0.19 * soil + 0.07 * g).clamp(0.0, 1.0) * 255.0).round() as u8;
+                    rough[k] = ((0.71 + 0.19 * soil + 0.07 * g - 0.26 * wet + 0.08 * moss).clamp(0.0, 1.0) * 255.0).round() as u8;
                 }
             });
         }
@@ -303,7 +478,7 @@ mod tests {
 
     #[test]
     fn the_cliff_texture_covers_the_cliff_in_stone_and_soil() {
-        let (colour, normals, roughness) = texture_maps().expect("made");
+        let (colour, normals, roughness) = texture_maps(crate::game::SEED).expect("made");
         let image = image::load_from_memory(&colour).expect("a png").to_rgb8();
         let half = terrain::half_size();
         assert_eq!(image.width() as f32, 2.0 * half * TEXELS_PER_METER);
@@ -319,14 +494,24 @@ mod tests {
 
     #[test]
     fn the_face_stands_on_the_cliff_line_its_strata_easing_off_at_top_and_foot() {
-        for x in [-100.0f32, -30.0, 0.0, 70.0] {
-            let top = 30.0;
-            let foot = terrain::CAVE_FLOOR;
-            assert!(relief(x, top, foot, top).abs() < 1e-5 && relief(x, foot, foot, top).abs() < 1e-5);
-            for k in 0..40 {
-                let z = foot + k as f32 * 0.7;
-                // Never out past the ground's step behind it.
-                assert!(relief(x, z, foot, top).abs() < 0.55 && 0.55 < terrain::CLIFF_BEHIND, "{} at {x}, {z}", relief(x, z, foot, top));
+        for phase in [0.0, 2.1, 4.4] {
+            for k in 0..160 {
+                let x = -158.0 + k as f32 * 2.0;
+                let top = 30.0;
+                let foot = terrain::CAVE_FLOOR;
+                // From the cliff's line at its foot to the rim at its top.
+                assert!((relief(x, top, foot, top, phase) - terrain::rim(x)).abs() < 1e-4);
+                assert!(relief(x, foot, foot, top, phase).abs() < 1e-5);
+                for k in 0..60 {
+                    let z = foot + k as f32 * 0.5;
+                    let r = relief(x, z, foot, top, phase);
+                    // Never back past the ground's step behind it.
+                    assert!(r < terrain::step(x) - terrain::CLIFF_BEHIND + 1e-4, "{r} at {x}, {z}");
+                    // Within a little of its line for a head's height over the ledge.
+                    if z < foot + 1.75 {
+                        assert!(r > -0.3 - terrain::rim(x).abs() * 0.1 - 0.6, "{r} at {x}, {z}");
+                    }
+                }
             }
         }
     }
