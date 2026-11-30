@@ -68,11 +68,15 @@
 
                 @vertex fn vs_main(@location(0) position: vec3f) -> VertexOutput {
                     var output: VertexOutput;
-                    let local = vec4f(position, 1.0);
-                    let clip = fyrox_instanceData.worldViewProjection * local;
+                    // Wilderness: the box's middle lies 4000 m ahead of the eye, so that it is
+                    // drawn before what is blended over the scene (see `sky.rs`): round the eye
+                    // again here, turned as the camera is.
+                    let around = (fyrox_instanceData.worldMatrix * vec4f(position - vec3f(0.0, 0.0, 4000.0), 0.0)).xyz;
+                    let world = fyrox_cameraData.position + around;
+                    let clip = fyrox_cameraData.viewProjectionMatrix * vec4f(world, 1.0);
                     // On the far plane, whatever the box's size.
                     output.position = vec4f(clip.xy, clip.w * 0.999999, clip.w);
-                    output.worldPosition = (fyrox_instanceData.worldMatrix * local).xyz;
+                    output.worldPosition = world;
                     return output;
                 }
                "#,

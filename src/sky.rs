@@ -30,9 +30,14 @@ use fyrox::{
 };
 
 const SHADER: &str = include_str!("sky.shader");
-/// How big the box is, in meters: any size the camera's near plane does not cut into does, since
-/// the shader puts it at the far plane.
-const SIZE: f32 = 10.0;
+/// How far ahead of the eye the box's middle is, in meters, and how big it is: big enough to hold
+/// the eye still. (The renderer draws what is blended over the scene furthest first, by the middle
+/// of each mesh's bounds: a box round the eye came last, and painted the sky over whatever
+/// see-through thing - the falls, their spray, the rain - had nothing solid behind it. With its
+/// middle far ahead it comes first. The shader puts it at the far plane whatever its size, and
+/// takes its directions from the eye, `AHEAD` back - kept the same there.)
+const AHEAD: f32 = 4000.0;
+const SIZE: f32 = 2.0 * AHEAD + 20.0;
 
 #[derive(Debug, Default, PartialEq)]
 pub struct Sky {
@@ -51,7 +56,7 @@ impl Sky {
             }
         };
         let material = MaterialResource::new_ok(Uuid::new_v4(), ResourceKind::Embedded, Material::from_shader(shader));
-        let data = SurfaceData::make_cube(Matrix4::new_scaling(SIZE));
+        let data = SurfaceData::make_cube(Matrix4::new_translation(&Vector3::new(0.0, 0.0, AHEAD)) * Matrix4::new_scaling(SIZE));
         let sky = MeshBuilder::new(BaseBuilder::new().with_name("Sky").with_cast_shadows(false))
             .with_surfaces(vec![
                 SurfaceBuilder::new(SurfaceResource::new_embedded(data))
