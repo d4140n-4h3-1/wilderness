@@ -4,15 +4,21 @@ A first-person walk through a wild forest, built in Rust on the
 [Hydroxus](https://github.com/d4140n-4h3-1/Hydroxus) engine (a Fyrox fork, `vulkan` branch,
 wgpu backend only).
 
-Every world is grown from a seed: a river valley with a meandering river, streams traced
-downhill from their springs, ponds, some 2,000 trees and tens of thousands of plants on the
-forest floor. The days go by, the seasons turn, the wind blows and the weather changes while
+The world is Fern Falls, after plant_life's prototype: a plateau a hundred feet high with a
+waterfall over its cliff into Fern River, and a forest round it grown from a seed - streams
+traced downhill from their springs, ponds, some 2,000 trees and tens of thousands of plants on
+the forest floor. The days go by, the seasons turn, the wind blows and the weather changes while
 you walk.
 
 ## Features
 
-- **Terrain and water** – a valley falling south with a river, streams that rise at springs
-  and join it, and ponds; channels and banks carved after plant_life's tools. The water flows,
+- **Terrain and water** – Fern Falls: a plateau climbing from the west at a quarter grade to
+  30.5 m, its stratified cliff (textured as plant_life's weathered stone and soil seams) with a
+  ledge path along its foot; Fern River, 15 m wide and 3.6 m deep, its banks tapering into it,
+  a ford at the plateau's low western end; the waterfall, its stream crossing the plateau to the
+  lip and falling 30 m in a sheet of whitewater, foam and spray where it lands. Streams that rise
+  at springs and join the river, and ponds; channels and banks carved after plant_life's tools.
+  The water flows,
   refracts the bed beneath it, reflects the sky, lamps and moon, and ripples round rocks and
   your legs.
 - **Forest** – nine tree species (pine, Norway spruce, silver fir, European larch, silver
@@ -69,7 +75,7 @@ Set through environment variables, e.g. `WILDERNESS_SEED=7 WILDERNESS_WEATHER=sn
 
 | Variable | Effect |
 | --- | --- |
-| `WILDERNESS_SEED=<n>` | Grow a different world (default 299) |
+| `WILDERNESS_SEED=<n>` | Grow a different forest round Fern Falls (default 333) |
 | `WILDERNESS_FULLSCREEN=1` | Fill the screen (windowed by default) |
 | `WILDERNESS_SPAWN=<x>,<z>` | Start at this point, in meters |
 | `WILDERNESS_VIEW=<yaw>,<pitch>` | Start with the view turned so, in degrees |

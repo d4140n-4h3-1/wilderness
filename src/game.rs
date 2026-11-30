@@ -59,12 +59,12 @@ use fyrox::{
 use fyrox::{graph::SceneGraph, material::MaterialResourceExtension};
 
 /// Which forest grows, unless WILDERNESS_SEED says otherwise: the start in the open, under the sky
-/// to see the rain and snow come down and the snow build up, a few trees round it; the river by
-/// it, a stream 12 m off and a pond 21 m, with their bank grasses; fifteen birches, oaks and rowans
-/// within 30 m to turn with the seasons, ten alders and willows along the water within 60 m, and
-/// five spruces, pines and firs within 20 m for the snow to lie on. (Seeds 143, 67, 28, 18 and 6
-/// are still there with WILDERNESS_SEED.)
-pub const SEED: u64 = 299;
+/// to see the rain and snow come down and the snow build up, Fern River and the falls across it to
+/// the north; a stream 15 m off and a pond 21 m, with their bank grasses; eleven birches, oaks and
+/// rowans within 30 m to turn with the seasons, and five spruces, pines and firs within 20 m for
+/// the snow to lie on. (Seeds 299, 143, 67, 28, 18 and 6 grow forests of their own round the same
+/// falls with WILDERNESS_SEED.)
+pub const SEED: u64 = 333;
 /// Light from the sky on the side of things the sun is not on.
 const AMBIENT: Color = Color::opaque(128, 136, 146);
 /// The sun: warm, in the afternoon.
@@ -289,7 +289,8 @@ impl Wilderness {
         let mut bare = Material::standard();
         bare.set_property("diffuseColor", GROUND);
         self.ground = terrain.build_ground(&mut scene.graph, &MaterialResource::new_embedded(bare));
-        self.cliff = crate::cliff::build(&mut scene.graph, &terrain, &crate::cliff::bare_material());
+        let rock = crate::cliff::material();
+        self.cliff = crate::cliff::build(&mut scene.graph, &terrain, &rock);
         build_walls(&mut scene.graph);
         self.water = Water::build(&mut scene, &terrain);
         self.falls = crate::falls::Falls::build(&mut scene, &terrain);
@@ -500,10 +501,6 @@ impl Wilderness {
                 weather.set_loam(loam);
             }
         }
-        // The cliff in the granite's photographed rock, darkened toward the prototype's siltstone.
-        if let Some((_, granite)) = model_paths().zip(&self.models).find(|(path, m)| path.ends_with(CLIFF_ROCK) && m.is_ok()) {
-            lay_rock(scene, granite, &self.cliff);
-        }
         Log::info(format!(
             "Planted {} trees and {} plants and rocks from seed {seed} in {:.1} s; wind {}",
             trees.len(),
@@ -576,40 +573,6 @@ fn model_paths() -> impl Iterator<Item = &'static str> {
 /// Whether the plants sway: unless WILDERNESS_WIND=0.
 fn wind_blows() -> bool {
     std::env::var("WILDERNESS_WIND").as_deref() != Ok("0")
-}
-
-/// The rock whose photographed texture the cliff is drawn with.
-const CLIFF_ROCK: &str = "granite-slab.glb";
-/// How many times the rock's texture repeats a meter on the cliff, and its tint: darker and
-/// greener, toward the prototype's layered siltstone.
-const CLIFF_TEXTURE_SCALE: f32 = 0.35;
-const CLIFF_TINT: Color = Color::opaque(150, 156, 134);
-
-/// Lays the granite's rock over the cliff's pieces: its material, repeating every few meters,
-/// tinted toward siltstone.
-fn lay_rock(scene: &mut Scene, granite: &ModelResource, cliff: &[Handle<Node>]) {
-    let root = granite.instantiate(scene);
-    let graph = &mut scene.graph;
-    let material = graph
-        .traverse_handle_iter(root)
-        .find_map(|handle| graph[handle].cast::<Mesh>()?.surfaces().first().map(|s| s.material().deep_copy()));
-    graph.remove_node(root);
-    let Some(material) = material else {
-        Log::warn(format!("{CLIFF_ROCK} has no surface; the cliff stays bare"));
-        return;
-    };
-    {
-        let mut data = material.data_ref();
-        data.set_property("texCoordScale", Vector2::new(CLIFF_TEXTURE_SCALE, CLIFF_TEXTURE_SCALE));
-        data.set_property("diffuseColor", CLIFF_TINT);
-    }
-    for &piece in cliff {
-        if let Some(mesh) = graph[piece].cast_mut::<Mesh>() {
-            for surface in mesh.surfaces_mut() {
-                surface.set_material(material.clone());
-            }
-        }
-    }
 }
 
 /// Lays the loam over the `ground`'s squares: the material of its one-meter tile, whose texture

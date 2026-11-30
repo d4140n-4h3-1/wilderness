@@ -78,12 +78,15 @@
                     @location(0) uv: vec2f,
                     // The spray's own number and how far through its life it is.
                     @location(1) life: vec2f,
+                    // The curtain's aeration and thickness.
+                    @location(2) sheet: vec2f,
                 };
 
                 @vertex fn vs_main(@location(0) position: vec3f, @location(1) uv: vec2f, @location(2) normal: vec3f) -> VertexOutput {
                     var output: VertexOutput;
                     output.uv = uv;
                     output.life = vec2f(0.0);
+                    output.sheet = normal.xy;
                     if (properties.mode < 1.5) {
                         output.position = fyrox_cameraData.viewProjectionMatrix * vec4f(position, 1.0);
                         return output;
@@ -128,49 +131,46 @@
                     return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
                 }
 
-                @fragment fn fs_main(@location(0) uv: vec2f, @location(1) life: vec2f) -> @location(0) vec4f {
+                @fragment fn fs_main(@location(0) uv: vec2f, @location(1) life: vec2f, @location(2) sheet: vec2f) -> @location(0) vec4f {
                     let t = properties.time;
                     let light = properties.light;
                     if (properties.mode < 0.5) {
                         // The curtain: meters across it, and down it from the lip.
                         let across = uv.x * properties.shape.x;
                         let down = uv.y;
-                        let share = clamp(down / properties.shape.y, 0.0, 1.0);
                         // How long the water has been falling to reach here, leaving the lip at a
-                        // meter a second and falling as anything does: its pattern carried down
-                        // with it, so it always falls, faster and drawn out the further down.
+                        // meter a second and falling as anything does: its whitewater carried
+                        // down with it, so it always falls, faster and drawn out the further down.
                         let falling = (sqrt(1.0 + 2.0 * 9.81 * down) - 1.0) / 9.81;
                         let flow = (falling - t) * 6.0;
-                        // Long streaks: the noise stretched along the fall, three scales of it.
                         let broad = noise(vec2f(across * 1.4, flow * 0.16));
                         let middle = noise(vec2f(across * 6.1, flow * 0.45 + 17.0));
                         let fine = noise(vec2f(across * 17.0, flow * 1.3 + 41.0));
-                        let aerated = smoothstep(0.40 - 0.25 * share, 0.85, 0.45 * broad + 0.35 * middle + 0.2 * fine);
-                        let deep = vec3f(0.24, 0.47, 0.48);
-                        let white = vec3f(0.85, 0.94, 0.91);
-                        let colour = mix(deep, white, aerated);
-                        let sides = smoothstep(0.0, 0.1, uv.x) * smoothstep(1.0, 0.9, uv.x);
+                        let n = 0.45 * broad + 0.35 * middle + 0.2 * fine;
+                        // The prototype's ramp of whitewater over its aerated sheet.
+                        let white = mix(vec3f(0.59, 0.67, 0.67), vec3f(1.0), smoothstep(0.32, 0.72, n));
+                        let air = sheet.x;
+                        let sheet_colour = vec3f(0.27 + 0.69 * air, 0.44 + 0.54 * air, 0.47 + 0.50 * air);
+                        let colour = sheet_colour * white;
+                        let sides = smoothstep(0.0, 0.06, uv.x) * smoothstep(1.0, 0.94, uv.x);
                         let lip = smoothstep(0.0, 0.25, down);
-                        let alpha = (0.5 + 0.45 * aerated) * sides * lip;
-                        return vec4f(colour * light * 1.6, alpha);
+                        // Thin water lets a little through (the prototype's transmission).
+                        let alpha = (0.72 + 0.2 * air) * sides * lip;
+                        return vec4f(colour * light * 1.4, alpha);
                     }
                     if (properties.mode < 1.5) {
-                        // The foam: rings spreading out from the middle, broken up.
+                        // A patch of whitewater: solid in its middle, broken at its ragged edge.
                         let out = uv.y;
-                        let round = uv.x * 6.2831853;
-                        let rings = 0.5 + 0.5 * sin((out * 5.0 - t * 0.7) * 6.2831853);
-                        let broken = noise(vec2f(round * 3.0, out * 9.0 - t * 1.3));
-                        let foam = (1.0 - out) * (0.55 + 0.45 * rings) * smoothstep(0.25, 0.75, broken + 0.3 * (1.0 - out));
-                        let colour = mix(vec3f(0.50, 0.72, 0.70), vec3f(0.92, 0.98, 0.95), foam);
-                        let alpha = clamp(foam * 1.3, 0.0, 0.9) * smoothstep(1.0, 0.8, out);
+                        let broken = noise(vec2f(uv.x * 9.0, out * 3.0 + t * 0.3));
+                        let alpha = 0.9 * (1.0 - smoothstep(0.55, 1.0, out + 0.35 * (broken - 0.5)));
                         if (alpha <= 0.002) {
                             discard;
                         }
-                        return vec4f(colour * light * 1.5, alpha);
+                        return vec4f(vec3f(0.72, 0.83, 0.80) * light * 1.5, alpha);
                     }
                     // The spray: a soft puff, wisps in it, fading in and out over its life.
                     let r = length(uv);
-                    let wisps = noise(uv * 2.5 + vec2f(life.x * 13.0, t * 0.2)) * 1.65;
+                    let wisps = noise(uv * 2.5 + vec2f(life.x * 13.0, t * 0.2)) * 3.4;
                     let envelope = 1.0 - smoothstep(0.15, 1.0, r);
                     let alpha = properties.shape.z * envelope * wisps * sin(3.1415927 * life.y);
                     if (alpha <= 0.002) {

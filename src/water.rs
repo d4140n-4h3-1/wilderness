@@ -834,7 +834,7 @@ mod tests {
         // Under the surface, or above it, or on dry land: none.
         assert!(water.contact(rock(p, y - 0.6, y - 0.1).0, rock(p, y - 0.6, y - 0.1).1).is_none());
         assert!(water.contact(rock(p, y + 0.1, y + 0.6).0, rock(p, y + 0.1, y + 0.6).1).is_none());
-        let dry = p + side_of(&terrain.channels[0].points, i) * 8.0;
+        let dry = p + side_of(&terrain.channels[0].points, i) * 10.0;
         assert!(water.contact(rock(dry, y - 0.4, y + 0.3).0, rock(dry, y - 0.4, y + 0.3).1).is_none());
     }
 }

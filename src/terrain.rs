@@ -71,18 +71,18 @@ const RAMP_END: f32 = -5.0;
 /// behind the face (see `cliff.rs`), whose relief reaches about half that out and in.
 pub const CLIFF_BEHIND: f32 = 0.6;
 /// The ford at the plateau's low western end, where the river spreads over gravel shallow enough
-/// to wade, and its bank rises gently out of it to the ledge: its middle along x, how far either
-/// side it reaches, and how deep its water is there.
+/// to wade, the plateau there no higher than the ledge: its middle along x, how far either side
+/// it reaches, and how deep its water is there.
 pub const FORD_X: f32 = -140.0;
 const FORD_REACH: f32 = 9.0;
 const FORD_DEPTH: f32 = 0.42;
-/// How far onto the plateau, past the cliff line, the ford's bank rises to meet it, in meters.
-const FORD_INLAND: f32 = 4.0;
 /// Where the waterfall comes over the cliff, along x; how wide its lip is; and how far inland its
 /// stream rises.
 pub const FALL_X: f32 = -1.55;
 pub const FALL_WIDTH: f32 = 3.8;
 const FEEDER_LENGTH: f32 = 40.0;
+/// How steeply the river's near bank falls from the ledge to the water: one in three.
+const NEAR_BANK_GRADE: f32 = 1.0 / 3.0;
 /// The ledge along the cliff's foot: its height.
 pub const CAVE_FLOOR: f32 = 1.55;
 /// How much the lowland rises for each meter south of the shore's top, and how high its hills
@@ -525,67 +525,36 @@ impl Terrain {
             let trail = ((y - trail_center(x)).abs() - 1.0).mul_add(0.5, 0.0).clamp(0.0, 1.0);
             let knolls = 0.21 * (x * 0.43 + y * 0.27).sin() + 0.17 * (y * 0.8 - x * 0.11).cos();
             let lip = (-((y - edge) / 1.4).powi(2)).exp();
-            let top = plateau(x) + knolls * trail * (1.0 - lip) + hills(smoothstep(28.0, 60.0, y - edge));
-            let ford = ford(x);
-            if ford > 0.0 && y - edge < FORD_INLAND {
-                top + (self.ford_bank(x, y - edge) - top) * ford
-            } else {
-                top
-            }
-        } else if y >= edge - ledge_width(x) {
-            // The ledge along the cliff's foot, to the cave; at the ford, the bank rising out of
-            // the shallows to it.
-            let ledge = CAVE_FLOOR + 0.12 * (x.abs() / 12.0).clamp(0.0, 1.0);
-            let ford = ford(x);
-            if ford > 0.0 {
-                let bank = self.ford_bank(x, y - edge);
-                bank + (ledge - bank) * (1.0 - ford)
-            } else {
-                ledge
-            }
+            plateau(x) + knolls * trail * (1.0 - lip) + hills(smoothstep(28.0, 60.0, y - edge))
         } else {
-            let across = y - edge;
-            if across < -RIVER_WIDTH {
+            // The ledge along the cliff's foot, and the near bank falling from its edge into the
+            // river, one in three; the river; the far shore. No walls.
+            let from_ledge = (edge - ledge_width(x)) - y;
+            let near = ledge_height(x) - NEAR_BANK_GRADE * from_ledge.max(0.0);
+            let across = z - river_north(x);
+            let river = if across < -RIVER_WIDTH {
                 // The far shore, rising out of the water over gravel, then the lowland.
                 let out = -across - RIVER_WIDTH;
                 let shore = (out * SHORE_GRADE).min(SHORE_TOP) + 0.24 * (x * 0.32).sin() * (out / 3.0).clamp(0.0, 1.0);
                 let beyond = (out - SHORE_TOP / SHORE_GRADE).max(0.0);
                 shore + LOWLAND_RISE * beyond + hills(LOWLAND_HILLS * smoothstep(0.0, 25.0, beyond))
             } else {
-                // The riverbed, deepest a little toward the cliff, and the plunge pool; at the
-                // ford, its gravel bar.
-                let t = -across / RIVER_WIDTH;
+                // The riverbed, deepest a little toward the cliff, and the plunge pool where the
+                // waterfall lands; at the ford, a gravel bar.
+                let t = (-across / RIVER_WIDTH).min(1.0);
+                let landing = cliff_z(FALL_X) - landing_out();
                 let deep = -RIVER_DEPTH * (std::f32::consts::PI * t).sin().max(0.0).powf(1.44)
-                    - 0.65 * (-((x - FALL_X) / 3.4).powi(2) - ((across + 3.6) / 2.4).powi(2)).exp();
-                let ford = ford(x);
-                if ford > 0.0 {
-                    deep + (self.ford_bank(x, across) - deep) * ford
-                } else {
-                    deep
-                }
-            }
+                    - 0.65 * (-((x - FALL_X) / 3.4).powi(2) - ((z - landing) / 2.4).powi(2)).exp();
+                let bar = RIVER_WATER - FORD_DEPTH * (std::f32::consts::PI * t).sin().max(0.0);
+                deep + (bar - deep) * ford(x)
+            };
+            // The near bank down to the water; under it, the riverbed (they meet at the
+            // waterline, where the bed's profile starts).
+            if near >= RIVER_WATER { near } else { river }
         }
     }
 
-    /// The ford's bed at `x`, `across` meters from the cliff line (negative, toward the far
-    /// shore): its gravel bar [`FORD_DEPTH`] under the water across most of the river, rising
-    /// gently over its northern part to the ledge.
-    fn ford_bank(&self, x: f32, across: f32) -> f32 {
-        // The bank's foot, under the water a little north of the river's middle: a straight rise
-        // from there, over where the ledge and the cliff's foot would be, onto the plateau
-        // [`FORD_INLAND`] meters in - about one in five.
-        let foot = -RIVER_WIDTH * 0.5 + 1.0;
-        let bar = |across: f32| RIVER_WATER - FORD_DEPTH * (std::f32::consts::PI * (-across / RIVER_WIDTH).clamp(0.0, 1.0)).sin().max(0.0).powf(0.5);
-        if across > foot {
-            let share = ((across - foot) / (FORD_INLAND - foot)).clamp(0.0, 1.0);
-            bar(foot) + (plateau(x) - bar(foot)) * share
-        } else {
-            bar(across)
-        }
-    }
-
-    /// The cliff's foot at `x`: the ground just in front of its face - the ledge, or at the ford
-    /// its bank.
+    /// The cliff's foot at `x`: the ground just in front of its face, the ledge.
     pub fn cliff_foot(&self, x: f32) -> f32 {
         self.land(x, cliff_z(x) - 0.3)
     }
@@ -603,7 +572,7 @@ impl Terrain {
         let points: Vec<Vector2<f32>> = (0..=(2.0 * half) as usize)
             .map(|step| {
                 let x = -half + step as f32;
-                Vector2::new(x, cliff_z(x) - RIVER_HALF_WIDTH)
+                Vector2::new(x, river_north(x) - RIVER_HALF_WIDTH)
             })
             .collect();
         let mut distances = Vec::with_capacity(points.len());
@@ -653,10 +622,12 @@ impl Terrain {
     }
 
     /// Whether nothing grows at `x`, `z`: in the water or within `margin` meters of it, or on the
-    /// cliff - its face, the ledge's worn path along its foot and the ledge's face below.
+    /// cliff - its face, the ledge's worn path along its foot and the gravel bank below it.
     pub fn bare(&self, x: f32, z: f32, margin: f32) -> bool {
         let cliff = cliff_z(x);
-        let on_cliff = z > cliff - ledge_width(x) - 0.6 && z < cliff + CLIFF_BEHIND + 1.0;
+        // (The near bank too, gravel from the water up to the ledge: nothing hides the cliff's
+        // foot.)
+        let on_cliff = z > river_north(x) - 0.5 && z < cliff + CLIFF_BEHIND + 1.0;
         // The prototype's trail up the plateau's ramp, kept clear (its trees 1.9 m off it).
         let y = z - FERN_ORIGIN_Z;
         let on_trail = z > cliff && x < -3.0 && (y - trail_center(x)).abs() < 1.9;
@@ -666,7 +637,7 @@ impl Terrain {
 
     /// Whether `x`, `z` lies on the way across the ford, kept clear.
     pub fn on_crossing(&self, x: f32, z: f32) -> bool {
-        (x - FORD_X).abs() < 3.0 && z > river_south(x) - 8.0 && z < cliff_z(x) + FORD_INLAND + 2.0
+        (x - FORD_X).abs() < 3.0 && z > river_south(x) - 8.0 && z < cliff_z(x) + 6.0
     }
 
     /// The ground's height at `x`, `z`: the land, with the channels cut into it, then the basins,
@@ -1127,9 +1098,32 @@ pub fn cliff_z(x: f32) -> f32 {
     FERN_ORIGIN_Z + bank(x)
 }
 
+/// The ledge's height at `x`.
+fn ledge_height(x: f32) -> f32 {
+    CAVE_FLOOR + 0.12 * (x.abs() / 12.0).clamp(0.0, 1.0)
+}
+
+/// How far the near bank runs from the ledge's edge down to the water, at `x`.
+fn near_bank_run(x: f32) -> f32 {
+    (ledge_height(x) - RIVER_WATER) / NEAR_BANK_GRADE
+}
+
+/// Where Fern River's water meets its near bank, below the ledge, along z, at `x`.
+pub fn river_north(x: f32) -> f32 {
+    cliff_z(x) - ledge_width(x) - near_bank_run(x)
+}
+
 /// Where Fern River's water meets its far shore, along z, at `x`.
 pub fn river_south(x: f32) -> f32 {
-    cliff_z(x) - RIVER_WIDTH
+    river_north(x) - RIVER_WIDTH
+}
+
+/// How far out from the cliff the waterfall lands, in meters: three meters into the river past
+/// its near bank. (The prototype's lands 3.65 m out, its river right under the ledge; here the
+/// near bank tapers into the water, and water leaving the lip at a few meters a second carries
+/// that much further out in a fall eight times as long.)
+pub fn landing_out() -> f32 {
+    cliff_z(FALL_X) - river_north(FALL_X) + 3.0
 }
 
 /// How wide the ledge along the cliff's foot is, at `x`: the prototype's `shelf`.
@@ -1304,10 +1298,10 @@ mod tests {
             if y.abs() < 0.05 || (y + ledge_width(x)).abs() < 0.05 || (y + ledge_width(x + 0.01)).abs() < 0.05 || (z - cliff_z(x + 0.01)).abs() < 0.05 {
                 continue;
             }
-            // (Under a stream's water, on the inside of a sharp bend, its bed's bars - laid by
-            // how far along it is - can change a few centimeters where the nearest stretch of it
-            // turns from one to the next: under water, unseen.)
-            let under = terrain.water_depth(x, z) > 0.0;
+            // (By a stream, on the inside of a sharp bend, its bed's bars - laid by how far along
+            // it is - and its banks can change a few centimeters where the nearest stretch of it
+            // turns from one to the next.)
+            let under = terrain.water_depth(x, z) > 0.0 || (1..terrain.channels.len()).any(|c| terrain.near(c, x, z).is_some());
             let most = if in_basin { 0.05 } else if under { 0.03 } else { 0.02 };
             assert!((a - b).abs() < most, "seed {seed}: a step at {x}, {z}: {a} to {b}");
         }
