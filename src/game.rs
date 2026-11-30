@@ -142,6 +142,10 @@ pub struct Wilderness {
     #[visit(skip)]
     #[reflect(hidden)]
     ground: Vec<Handle<Node>>,
+    /// The plateau's cliff face, its rock's texture laid over it once loaded.
+    #[visit(skip)]
+    #[reflect(hidden)]
+    cliff: Vec<Handle<Node>>,
     /// The water in the river and the streams.
     #[visit(skip)]
     #[reflect(hidden)]
@@ -281,13 +285,16 @@ impl Wilderness {
         let mut bare = Material::standard();
         bare.set_property("diffuseColor", GROUND);
         self.ground = terrain.build_ground(&mut scene.graph, &MaterialResource::new_embedded(bare));
+        self.cliff = crate::cliff::build(&mut scene.graph, &terrain, &crate::cliff::bare_material());
         build_walls(&mut scene.graph);
         self.water = Water::build(&mut scene, &terrain);
         let stones = crate::bed::lay_gravel(&mut scene, &self.water.surfaces, &terrain, seed());
         Log::info(format!("Gravel: {stones} stones embedded in the channels' beds"));
         Log::info(format!(
-            "Shaped the land: a river (by the start at x {:.1}) and {} streams, in {:.2} s",
-            terrain.river_x(0.0),
+            "Shaped the land: Fern Falls' plateau ({:.1} m high) and its cliff {:.1} m north of the start, Fern River \
+             below it, and {} streams, in {:.2} s",
+            crate::terrain::PLATEAU_TOP,
+            crate::terrain::cliff_z(0.0),
             terrain.channels.len() - 1,
             started.elapsed().as_secs_f32()
         ));
@@ -488,6 +495,10 @@ impl Wilderness {
                 weather.set_loam(loam);
             }
         }
+        // The cliff in the granite's photographed rock, darkened toward the prototype's siltstone.
+        if let Some((_, granite)) = model_paths().zip(&self.models).find(|(path, m)| path.ends_with(CLIFF_ROCK) && m.is_ok()) {
+            lay_rock(scene, granite, &self.cliff);
+        }
         Log::info(format!(
             "Planted {} trees and {} plants and rocks from seed {seed} in {:.1} s; wind {}",
             trees.len(),
@@ -560,6 +571,40 @@ fn model_paths() -> impl Iterator<Item = &'static str> {
 /// Whether the plants sway: unless WILDERNESS_WIND=0.
 fn wind_blows() -> bool {
     std::env::var("WILDERNESS_WIND").as_deref() != Ok("0")
+}
+
+/// The rock whose photographed texture the cliff is drawn with.
+const CLIFF_ROCK: &str = "granite-slab.glb";
+/// How many times the rock's texture repeats a meter on the cliff, and its tint: darker and
+/// greener, toward the prototype's layered siltstone.
+const CLIFF_TEXTURE_SCALE: f32 = 0.35;
+const CLIFF_TINT: Color = Color::opaque(150, 156, 134);
+
+/// Lays the granite's rock over the cliff's pieces: its material, repeating every few meters,
+/// tinted toward siltstone.
+fn lay_rock(scene: &mut Scene, granite: &ModelResource, cliff: &[Handle<Node>]) {
+    let root = granite.instantiate(scene);
+    let graph = &mut scene.graph;
+    let material = graph
+        .traverse_handle_iter(root)
+        .find_map(|handle| graph[handle].cast::<Mesh>()?.surfaces().first().map(|s| s.material().deep_copy()));
+    graph.remove_node(root);
+    let Some(material) = material else {
+        Log::warn(format!("{CLIFF_ROCK} has no surface; the cliff stays bare"));
+        return;
+    };
+    {
+        let mut data = material.data_ref();
+        data.set_property("texCoordScale", Vector2::new(CLIFF_TEXTURE_SCALE, CLIFF_TEXTURE_SCALE));
+        data.set_property("diffuseColor", CLIFF_TINT);
+    }
+    for &piece in cliff {
+        if let Some(mesh) = graph[piece].cast_mut::<Mesh>() {
+            for surface in mesh.surfaces_mut() {
+                surface.set_material(material.clone());
+            }
+        }
+    }
 }
 
 /// Lays the loam over the `ground`'s squares: the material of its one-meter tile, whose texture

@@ -719,7 +719,11 @@ mod tests {
                 let dx = terrain.height(x + e, z) - terrain.height(x - e, z);
                 let dz = terrain.height(x, z + e) - terrain.height(x, z - e);
                 let normal = Vector3::new(-dx, 2.0 * e, -dz).normalize();
-                at.push((terrain.water_depth(x, z), floor_at(&terrain, x, z, normal)));
+                // (Not the cliff, bare rock straight up, nor dry ground right at a waterline, where
+                // the snow thins to nothing.)
+                let edge = terrain.bare(x, z, 0.3) && terrain.water_depth(x, z) <= 0.0;
+                let water = if edge { f32::NAN } else { terrain.water_depth(x, z) };
+                at.push((water, floor_at(&terrain, x, z, normal)));
             }
         }
         let dry: Vec<_> = at.iter().filter(|(water, _)| *water <= 0.0).map(|(_, f)| *f).collect();

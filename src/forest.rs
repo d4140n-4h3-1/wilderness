@@ -221,7 +221,7 @@ pub fn lay_out(seed: u64, terrain: &Terrain) -> Vec<Tree> {
         let scale = random.between(SCALE.0, SCALE.1);
         let reach = SPECIES[species].crown * scale;
         let trunk = SPECIES[species].trunk * scale;
-        if terrain.wet(position.x, position.z, trunk + OFF_WATER) {
+        if terrain.bare(position.x, position.z, trunk + OFF_WATER) {
             continue;
         }
 
@@ -298,7 +298,7 @@ fn waterside(seed: u64, terrain: &Terrain, glades: &Thicket) -> Vec<Tree> {
         let fits = at.x.abs() <= HALF_EXTENT
             && at.y.abs() <= HALF_EXTENT
             && at.norm() >= CLEARING + reach
-            && !terrain.wet(at.x, at.y, trunk + 0.3)
+            && !terrain.bare(at.x, at.y, trunk + 0.3)
             && crossings.iter().all(|c| (c - at).norm() >= CROSSINGS_CLEAR)
             && trees.iter().all(|other| {
                 let apart = (reach + SPECIES[other.species].crown * other.scale) * SPACING;

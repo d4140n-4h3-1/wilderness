@@ -717,7 +717,7 @@ fn lay_out(seed: u64, terrain: &Terrain, trees: &[Tree], cards: bool) -> Vec<Chu
             let scale = random.between(kind.scale.0, kind.scale.1);
             let radius = kind.radius * scale * 0.8;
             // A rock in the water now and then, as stones lie in a stream bed.
-            if obstacles.blocked(at, radius) || (terrain.wet(at.x, at.y, 0.0) && random.unit() > ROCKS_IN_WATER) {
+            if obstacles.blocked(at, radius) || (terrain.bare(at.x, at.y, 0.0) && random.unit() > ROCKS_IN_WATER) {
                 continue;
             }
             obstacles.add(at, radius);
@@ -739,7 +739,7 @@ fn lay_out(seed: u64, terrain: &Terrain, trees: &[Tree], cards: bool) -> Vec<Chu
         let mut random = Random::for_place(seed, index as i64, 2);
         for _ in 0..(MOST_PLANTS * CHUNK * CHUNK).round() as usize {
             let at = spot(&mut random, chunk.middle);
-            if !inside(at) || at.norm() < 1.0 || terrain.wet(at.x, at.y, PLANTS_OFF_WATER) {
+            if !inside(at) || at.norm() < 1.0 || terrain.bare(at.x, at.y, PLANTS_OFF_WATER) {
                 continue;
             }
             let thickness = thicket.at(at.x, at.y);
@@ -815,7 +815,7 @@ fn ground_cover(
         let mut random = Random::for_place(seed, index as i64, if cards { 4 } else { 3 });
         for _ in 0..(most * CHUNK * CHUNK).round() as usize {
             let at = chunk.middle + Vector2::new(random.between(-0.5, 0.5), random.between(-0.5, 0.5)) * CHUNK;
-            if at.x.abs() >= extent || at.y.abs() >= extent || at.norm() < 1.0 || terrain.wet(at.x, at.y, PLANTS_OFF_WATER) {
+            if at.x.abs() >= extent || at.y.abs() >= extent || at.norm() < 1.0 || terrain.bare(at.x, at.y, PLANTS_OFF_WATER) {
                 continue;
             }
             let thickness = thicket.at(at.x, at.y);
@@ -873,7 +873,7 @@ fn sticks(seed: u64, terrain: &Terrain, trees: &[Tree], obstacles: &Obstacles, c
             let angle = random.between(0.0, std::f32::consts::TAU);
             let reach = random.between(trunk + 0.4, (0.9 * crown).max(trunk + 0.6));
             let at = tree.position.xz() + Vector2::new(angle.cos(), angle.sin()) * reach;
-            if at.x.abs() >= extent || at.y.abs() >= extent || terrain.wet(at.x, at.y, PLANTS_OFF_WATER) {
+            if at.x.abs() >= extent || at.y.abs() >= extent || terrain.bare(at.x, at.y, PLANTS_OFF_WATER) {
                 continue;
             }
             let leaves = random.unit() < leafy;
@@ -951,7 +951,7 @@ fn shores(seed: u64, terrain: &Terrain, thicket: &Thicket, obstacles: &mut Obsta
                     let kind = if random.unit() < 0.4 { fern } else { melick };
                     let scale = random.between(0.42, 0.86);
                     let yaw = random.between(0.0, std::f32::consts::TAU);
-                    if !terrain.wet(at.x, at.y, PLANTS_OFF_WATER) && !obstacles.blocked(at, 0.3 * PLANTS[kind].radius * scale) {
+                    if !terrain.bare(at.x, at.y, PLANTS_OFF_WATER) && !obstacles.blocked(at, 0.3 * PLANTS[kind].radius * scale) {
                         place(chunks, kind, at, yaw, scale);
                     }
                 }
@@ -994,7 +994,7 @@ fn shores(seed: u64, terrain: &Terrain, thicket: &Thicket, obstacles: &mut Obsta
                         let depth = water - terrain.height(at.x, at.y);
                         (SHALLOW.0..SHALLOW.1).contains(&depth)
                     } else {
-                        !terrain.wet(at.x, at.y, 0.0)
+                        !terrain.bare(at.x, at.y, 0.0)
                     };
                     if fits {
                         place(chunks, kind, at, yaw, scale);
@@ -1022,7 +1022,7 @@ fn shores(seed: u64, terrain: &Terrain, thicket: &Thicket, obstacles: &mut Obsta
             } else {
                 let kind = [fern, melick, melick, heather][(random.unit() * 4.0) as usize % 4];
                 let scale = random.between(0.64, 1.08);
-                if !terrain.wet(at.x, at.y, 0.0) && !obstacles.blocked(at, 0.3 * PLANTS[kind].radius * scale) {
+                if !terrain.bare(at.x, at.y, 0.0) && !obstacles.blocked(at, 0.3 * PLANTS[kind].radius * scale) {
                     place(chunks, kind, at, yaw, scale);
                 }
             }
@@ -1047,6 +1047,9 @@ fn shores(seed: u64, terrain: &Terrain, thicket: &Thicket, obstacles: &mut Obsta
         let side = (random.unit() < 0.5) as usize;
         let outward = crate::terrain::side_of(&river.points, i) * if side == 0 { -1.0 } else { 1.0 };
         let at = middle + outward * river.waterlines[i][side] * random.between(0.2, 0.7);
+        if terrain.on_crossing(at.x, at.y) {
+            continue;
+        }
         let scale = random.between(0.65, 0.98);
         let yaw = random.between(0.0, std::f32::consts::TAU);
         obstacles.add(at, ROCKS[0].kind.radius * scale);

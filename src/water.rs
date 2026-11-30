@@ -640,6 +640,9 @@ fn bounds(points: impl IntoIterator<Item = Vector2<f32>>) -> [f32; 4] {
     })
 }
 
+/// How small a piece of a tributary cut against its receiver is left out, in square meters.
+const SLIVER: f32 = 1.0e-5;
+
 /// plant_life's `join_water_channels`, ported: removes the part of the `tributary` surface the
 /// `receiving` one covers, and eases the tributary's height into the receiver's within
 /// [`JOIN_BLEND`] of the receiver's edges, keeping its flow coordinates. The easing is done to the
@@ -713,7 +716,9 @@ fn join(tributary: &Surface, receiving: &Surface) -> Option<(Surface, Vector3<f3
             let first = piece[0];
             for pair in piece[1..].windows(2) {
                 let (a, b) = (pair[0], pair[1]);
-                if signed_area(first.xz(), a.xz(), b.xz()).abs() <= EPSILON {
+                // (Nor slivers the cut leaves where two of the receiver's triangles meet, from
+                // the rounding of points far from the world's middle: a few square millimeters.)
+                if signed_area(first.xz(), a.xz(), b.xz()).abs() <= SLIVER {
                     continue;
                 }
                 let mut face = [0u32; 3];
@@ -799,10 +804,10 @@ mod tests {
                 }
             }
         }
-        // The river's grade gives it a walking pace, a meter a second or so.
+        // Fern River lies level, as the prototype's: the slowest pace.
         let river = &terrain.channels[0];
         let middle = river.speed(river.points.len() / 2);
-        assert!((0.6..2.0).contains(&middle), "the river runs at {middle} m/s");
+        assert!((middle - crate::terrain::SLOWEST).abs() < 1e-4, "the river runs at {middle} m/s");
     }
 
     #[test]

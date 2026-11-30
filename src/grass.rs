@@ -77,7 +77,7 @@ pub fn map(seed: u64, terrain: &Terrain, trees: &[Tree]) -> GrassMap {
             heights.push(terrain.height(x, z));
             let shade = thicket.at(x, z);
             let patch = 0.55 + 0.45 * smoothstep(0.3, 0.7, patches.at(x / 6.0, z / 6.0));
-            let thick = if terrain.wet(x, z, OFF_WATER) { 0.0 } else { (1.0 - (1.0 - IN_SHADE) * shade) * patch };
+            let thick = if terrain.bare(x, z, OFF_WATER) { 0.0 } else { (1.0 - (1.0 - IN_SHADE) * shade) * patch };
             density.push((thick.clamp(0.0, 1.0) * 255.0).round() as u8);
             damp.push(if terrain.wet(x, z, DAMP) { 255 } else { 0 });
         }
@@ -125,6 +125,9 @@ mod tests {
                     wet += 1;
                     assert_eq!(map.density[i], 0, "grass in the water at {x}, {z}");
                     assert_eq!(map.damp[i], 255, "dry in the water at {x}, {z}");
+                }
+                if terrain.bare(x, z, 0.0) {
+                    assert_eq!(map.density[i], 0, "grass on the cliff at {x}, {z}");
                 }
                 grown += (map.density[i] > 0) as usize;
             }

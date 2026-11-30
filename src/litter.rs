@@ -96,7 +96,7 @@ impl Litter {
                 let length = random.between(0.035, 0.084);
                 let width = length * random.between(0.40, 0.64);
                 let shade = (random.unit() * SHADES.len() as f32) as usize % SHADES.len();
-                if terrain.wet(center.x, center.y, 0.0) {
+                if terrain.bare(center.x, center.y, 0.0) {
                     continue;
                 }
                 let axis = Vector2::new(heading.cos(), heading.sin());

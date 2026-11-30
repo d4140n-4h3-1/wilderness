@@ -242,9 +242,11 @@ mod tests {
     #[test]
     fn stones_lie_under_the_water_in_the_bed() {
         let terrain = Terrain::new(1);
-        // A flat square of water, 4 m across, 40 cm over the ground under its middle.
-        let middle = terrain.channels[0].points[150];
-        let y = terrain.channels[0].water(150);
+        // A flat square of water, 4 m across, over the ground under a stream's middle.
+        let stream = &terrain.channels[1];
+        let k = stream.points.len() / 2;
+        let middle = stream.points[k];
+        let y = stream.water(k);
         let corner = |dx: f32, dz: f32| Vector3::new(middle.x + dx, y, middle.y + dz);
         let uv = |u: f32, v: f32| Vector2::new(u, v);
         let triangles = vec![
