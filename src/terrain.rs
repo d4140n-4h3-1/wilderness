@@ -1,5 +1,5 @@
 //! The lie of the land: Fern Falls, as plant_life's Fern Falls prototype (its
-//! `environments/fern-falls`, fd8d4e3) lays it out, its plateau raised to a hundred feet - and a
+//! `environments/fern-falls`, 11b6d76) lays it out, its plateau raised to a hundred feet - and a
 //! forest round it.
 //!
 //! North of the start a plateau rises from the west at the prototype's trail grade, a quarter, to
@@ -102,8 +102,13 @@ const UPPER_GRADE: f32 = 0.012;
 /// far above its water they stand at the least (a game's: its water never spilling over the
 /// plateau's low places; the prototype's banks are only its 28 m).
 const UPPER_BANK: f32 = 0.9;
-const UPPER_FREEBOARD: f32 = 0.3;
-const UPPER_LEVEE: f32 = 3.0;
+/// How far out from the upper river's waterline its bank is shaped: its shoulder's reach.
+const UPPER_SHOULDER: f32 = 1.65;
+/// How much further out the middle of the falls' curtain carries than its sides, bowed, in
+/// meters (plant_life 11b6d76).
+pub const CURTAIN_BOW: f32 = 0.58;
+/// How far upstream of the lip the curtain's sheet begins, on the upper river's level water.
+pub const JOIN_DISTANCE: f32 = 0.9;
 /// Gravity, in meters a second a second: the falls follow it (plant_life d66343a).
 pub const GRAVITY: f32 = 9.81;
 /// How steeply the river's near bank falls from the ledge to the water: one in three.
@@ -733,11 +738,16 @@ impl Terrain {
         let hills = |amount: f32| HILLS * amount * (self.hills.at(x / HILL_SIZE, z / HILL_SIZE) - 0.5) * 2.0;
         // The upper river's section here, and how far across it (1 at its waterline).
         let distance = y - edge;
-        let (center, width, depth, level) = upper_reach(distance.max(0.0));
-        let across = (x - center).abs() / (width * 0.5);
-        let by_upper = distance >= 0.0 && across < 1.0 + UPPER_BANK / (width * 0.5);
-        // (The step measured only near it: it is never further back than STEP_MOST.)
-        if y >= edge + STEP_MOST || by_upper || y >= edge + step(x) {
+        let (center, left, right, depth, level) = upper_bed_profile(distance.max(0.0));
+        let width = right - left;
+        let bank_width = if x < center { center - left } else { right - center };
+        let across = (x - center).abs() / bank_width;
+        let from_shore = (across - 1.0) * bank_width;
+        let by_upper = distance >= 0.0 && from_shore < UPPER_SHOULDER;
+        // (The step measured only near it: it is never further back than STEP_MOST. Not before
+        // it even by the upper river: the ground's wall up to it would stand in front of the
+        // face where its relief sets it back; the face's cap covers the gap, the river's bed.)
+        if y >= edge + STEP_MOST || y >= edge + step(x) {
             // The plateau: its trail kept clear of the knolls, which ease off at the lip; rising
             // gently inland, as the upper river's water does, and its hills easing off by it.
             let trail = ((y - trail_center(x)).abs() - 1.0).mul_add(0.5, 0.0).clamp(0.0, 1.0);
@@ -752,19 +762,17 @@ impl Terrain {
                 return dry;
             }
             if across <= 1.0 {
-                // The upper river's bed, as the prototype's: deepest in its middle, its sides steep.
-                return level - depth * (1.0 - across.powi(4));
+                // The upper river's bed, as the prototype's (11b6d76): a rounded trough.
+                return level - depth * upper_depth_fraction(across);
             }
-            // Beside it, never lower than a little over its water: raised where the plateau's
-            // knolls dip, easing back to them over a few meters.
-            let off = (x - center).abs() - width * 0.5;
-            let dry = dry + (level + UPPER_FREEBOARD - dry).max(0.0) * smoothstep(UPPER_BANK + UPPER_LEVEE, UPPER_BANK, off);
             let ground = if by_upper {
-                // Its bank, from its waterline up to the plateau over its last meter, as the
-                // prototype's, with its low berm.
-                let blend = (off / UPPER_BANK).clamp(0.0, 1.0);
+                // Its bank, from its waterline up to the plateau over its first 45 cm, with its
+                // low berm; and a shoulder a little over its water where the plateau dips lower,
+                // easing off from 0.6 to 1.65 m out (the prototype's).
+                let blend = (from_shore / 0.45).clamp(0.0, 1.0);
                 let berm = 0.24 * blend * (1.0 - blend);
-                level * (1.0 - blend) + dry * blend + berm
+                let shoulder = (level + 0.24 - dry).max(0.0) * ((UPPER_SHOULDER - from_shore) / 1.05).clamp(0.0, 1.0);
+                level * (1.0 - blend) + (dry + shoulder) * blend + berm
             } else {
                 dry
             };
@@ -800,6 +808,18 @@ impl Terrain {
                 let bar = RIVER_WATER - FORD_DEPTH * (std::f32::consts::PI * t).sin().max(0.0);
                 deep + (bar - deep) * ford(x)
             };
+            // Gravel bars along the far shore (plant_life 11b6d76), the prototype's three tiled
+            // along the river every 78 m: each its middle along x, its length and height.
+            let mut river = river;
+            let shore_offset = across + width;
+            let tiled = (x + PROTOTYPE_WIDTH * 0.5).rem_euclid(PROTOTYPE_WIDTH) - PROTOTYPE_WIDTH * 0.5;
+            for (bar_x, length, height) in [(-20.0, 4.8, 0.68), (8.5, 5.2, 1.04), (24.0, 3.65, 0.72)] {
+                for shift in [-PROTOTYPE_WIDTH, 0.0, PROTOTYPE_WIDTH] {
+                    let along = tiled - bar_x - shift;
+                    let cross = shore_offset - 0.61 - 0.12 * along;
+                    river += height * (-(along / length).powi(2) - (cross / 1.25).powi(2)).exp();
+                }
+            }
             // The near bank down to the water; under it, the riverbed (they meet at the
             // waterline, where the bed's profile starts).
             if near >= RIVER_WATER { near } else { river }
@@ -874,15 +894,53 @@ impl Terrain {
         });
     }
 
+    /// Where the upper river's water meets its banks `distance` meters inland, along x, west then
+    /// east: the prototype's `section_shores`, the first place either side of its middle the bed
+    /// rises out of its water, a step of 23 cm at a time and then narrowed down; easing from its
+    /// nominal width over its last 55 cm into the lip.
+    pub fn upper_shores(&self, distance: f32) -> (f32, f32) {
+        let (center, width, _, level) = upper_reach(distance);
+        let z = cliff_z(center) + distance;
+        let nominal = (center - width * 0.5, center + width * 0.5);
+        if distance <= 0.0 {
+            return nominal;
+        }
+        let shore = |direction: f32, nominal: f32| {
+            let mut wet = center;
+            let mut dry = None;
+            for step in 1..65 {
+                let x = center + direction * step as f32 * 0.23;
+                if self.land(x, z) >= level {
+                    dry = Some(x);
+                    break;
+                }
+                wet = x;
+            }
+            let Some(mut dry) = dry else {
+                return nominal;
+            };
+            for _ in 0..10 {
+                let middle = (wet + dry) * 0.5;
+                if self.land(middle, z) < level { wet = middle } else { dry = middle }
+            }
+            (wet + dry) * 0.5
+        };
+        let weight = (distance / 0.55).clamp(0.0, 1.0);
+        let (left, right) = (shore(-1.0, nominal.0), shore(1.0, nominal.1));
+        (nominal.0 + (left - nominal.0) * weight, nominal.1 + (right - nominal.1) * weight)
+    }
+
     /// Lays the upper river across the plateau as a channel: from the world's northern edge down
     /// its wandering middle line to the cliff's lip, its water level across, rising upstream, its
     /// waterlines its sides. Its cut, like Fern River's, is the land's own.
     fn add_upper_river(&mut self) {
         let half = half_size();
         let length = (half - 1.0 - cliff_z(FALL_X)).floor();
-        let points: Vec<Vector2<f32>> = (0..=length as usize)
-            .map(|k| {
-                let distance = length - k as f32;
+        // A point a meter down to where the falls' sheet takes over, on its level water.
+        let inland: Vec<f32> = (0..length as usize).map(|k| length - k as f32).chain([JOIN_DISTANCE]).collect();
+        let points: Vec<Vector2<f32>> = inland
+            .iter()
+            .map(|&distance| {
                 let (center, _, _, _) = upper_reach(distance);
                 Vector2::new(center, cliff_z(center) + distance)
             })
@@ -896,9 +954,18 @@ impl Terrain {
             distances.push(distance);
         }
         let banks = points.iter().map(|p| upper_reach(p.y - cliff_z(p.x)).3 + UPPER_DEPTH * WATER_DOWN).collect();
-        let waterlines = points.iter().map(|p| [upper_reach(p.y - cliff_z(p.x)).1 * 0.5; 2]).collect();
+        // Its water out to where its bed first rises out of it either side (looking downstream,
+        // south, its right bank is to the west).
+        let waterlines = points
+            .iter()
+            .zip(&inland)
+            .map(|(p, &distance)| {
+                let (left, right) = self.upper_shores(distance);
+                [p.x - left, right - p.x]
+            })
+            .collect();
         let index = self.channels.len() as u32;
-        let reach = UPPER_WIDTH * 0.5 + UPPER_BANK + 1.0;
+        let reach = UPPER_WIDTH * 0.5 + 1.0 + UPPER_SHOULDER + 1.0;
         for i in 0..points.len() - 1 {
             let (a, b) = (points[i], points[i + 1]);
             let (x0, z0) = cell_of(a.x.min(b.x) - reach, a.y.min(b.y) - reach);
@@ -1228,7 +1295,8 @@ impl Terrain {
     /// the tool rounds a tributary's.
     fn trace_down(&self, spring: Vector2<f32>) -> Vec<Vector2<f32>> {
         // Into the river's water, which the stream's own is then cut back to (see `water.rs`).
-        let reached = |p: Vector2<f32>| p.y > river_south(p.x) + 1.0;
+        // (Past a gravel bar along the far shore, if one stands out of the water there.)
+        let reached = |p: Vector2<f32>| p.y > river_south(p.x) + 1.0 && self.land(p.x, p.y) < RIVER_WATER - 0.05;
         let mut path = vec![spring];
         let mut at = spring;
         let half = half_size() - 1.0;
@@ -1500,10 +1568,33 @@ pub fn upper_reach(distance: f32) -> (f32, f32, f32, f32) {
     (center, width, depth, level)
 }
 
-/// How fast the water leaves the falls' lip, in meters a second: as fast as carries it, falling
-/// as anything does, from its lip out to where it lands (the prototype's `launch_speed`).
+/// How fast the water leaves the middle of the falls' lip, in meters a second: as fast as carries
+/// it, falling as anything does, from its lip out to where it lands, bowed further out in the
+/// middle (the prototype's `launch_speed`).
 pub fn launch_speed() -> f32 {
-    landing_out() / fall_time()
+    (landing_out() + curtain_bow(0.5)) / fall_time()
+}
+
+/// How much further out the curtain carries `u` of the way across it (0 to 1): the bow.
+pub fn curtain_bow(u: f32) -> f32 {
+    CURTAIN_BOW * upper_depth_fraction(2.0 * u - 1.0)
+}
+
+/// How deep the upper river is `across` its half width from its middle, as a share of its
+/// deepest: the prototype's rounded trough (11b6d76).
+pub fn upper_depth_fraction(across: f32) -> f32 {
+    1.0 - across * across
+}
+
+/// The upper river's bed `distance` meters inland: its middle, its banks' places along x (eroded,
+/// wandering on their own), its depth and its water's height - the prototype's
+/// `upper_bed_profile`.
+pub fn upper_bed_profile(distance: f32) -> (f32, f32, f32, f32, f32) {
+    let (center, width, depth, level) = upper_reach(distance);
+    let erosion = (distance / 1.6).clamp(0.0, 1.0);
+    let left = center - width * 0.5 + erosion * (0.28 * (distance * 1.25).sin() + 0.20 * (distance * 2.9).sin());
+    let right = center + width * 0.5 + erosion * (0.38 * (distance * 0.89 + 0.7).sin() + 0.21 * (distance * 2.3).cos());
+    (center, left, right, depth, level)
 }
 
 /// How long the water takes to fall from the lip to the river, in seconds.
@@ -1512,14 +1603,22 @@ pub fn fall_time() -> f32 {
 }
 
 /// How fast the upper river runs at `x`, `z`, in meters a second: the falls' discharge through its
-/// section, as the prototype's `_FLOW_SPEED` - depth and speed sharing its quartic profile, whose
-/// squared mean is 32/45.
+/// section, as the prototype's `_FLOW_SPEED` (11b6d76) - fastest in its middle; less in its
+/// shallows (see [`current_by_depth`]).
 pub fn upper_current(x: f32, z: f32) -> f32 {
-    const DISCHARGE_FACTOR: f32 = 32.0 / 45.0;
+    // (Depth and speed both the parabolic profile, whose squared mean is 8/15.)
+    const DISCHARGE_FACTOR: f32 = 8.0 / 15.0;
     let discharge = launch_speed() * DISCHARGE_FACTOR * FALL_WIDTH * THROAT_DEPTH;
-    let (center, width, depth, _) = upper_reach((z - cliff_z(x)).max(0.0));
-    let across = ((x - center).abs() / (width * 0.5)).min(1.0);
-    discharge / (DISCHARGE_FACTOR * width * depth) * (1.0 - across.powi(4))
+    let (center, left, right, depth, _) = upper_bed_profile((z - cliff_z(x)).max(0.0));
+    let half = if x < center { center - left } else { right - center };
+    let across = ((x - center).abs() / half).min(1.0);
+    discharge / (DISCHARGE_FACTOR * (right - left) * depth) * upper_depth_fraction(across)
+}
+
+/// How much of a river's current there is where its water is `depth` meters deep: all of it
+/// from 42 cm, less in the shallows (plant_life 11b6d76's `_WATER_DEPTH` falloff).
+pub fn current_by_depth(depth: f32) -> f32 {
+    (depth / 0.42).clamp(0.0, 1.0)
 }
 
 /// How fast Fern River runs at `x`, `z`, in meters a second: as the prototype's `_FLOW_SPEED` -

@@ -17,10 +17,11 @@ you walk.
   stone with soil seams, moss and wet rock by the falls; vines on its upper face, fallen slabs at
   its foot) with a ledge path along its foot; Fern River, about 15 m wide and 4.2 m deep, its
   banks tapering into it, water-crowfoot and pondweed under its water, a ford at the plateau's
-  low western end; the upper river crossing the plateau, 11.5 m wide and 6 m deep with steep
-  sides, narrowing and shoaling through a quiet lip pool to 1.8 m at the falls' edge; the falls
-  drop 30 m in a ballistic sheet,
-  clear at the lip and whitewater below, with foam, spray and droplets where they land; still
+  low western end, gravel bars along its far shore; the upper river crossing the plateau, 11.5 m
+  wide and 6 m deep in a rounded trough between eroded banks, narrowing and shoaling through a
+  quiet lip pool to 1.8 m at the falls' edge; the falls roll over the lip from its level water and
+  drop 30 m in a bowed ballistic sheet, clear at the lip and whitewater below, with foam and mist
+  where they land and spray thrown off the lip bouncing off rock and water; still
   pools in the plateau's and the riverbank's hollows, filled to where they would spill. Streams
   that rise at springs and join the river, and ponds; channels and banks carved after
   plant_life's tools.

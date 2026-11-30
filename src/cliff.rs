@@ -102,6 +102,13 @@ fn face(x: f32, z: f32, foot: f32, top: f32, phase: f32) -> Vector3<f32> {
     Vector3::new(x, z, terrain::cliff_z(x) + relief(x, z, foot, top, phase))
 }
 
+/// Where the face stands along z at `x`, `height` up, if the cliff is there at that height: for
+/// what is thrown against it (the falls' spray).
+pub fn face_z(terrain: &Terrain, x: f32, height: f32) -> Option<f32> {
+    let (foot, top) = (terrain.cliff_foot(x), terrain.cliff_top(x));
+    (top - foot >= LEAST_FACE && (foot..=top).contains(&height)).then(|| face(x, height, foot, top, terrain.fracture_phase).z)
+}
+
 /// How tall the face has to be, at the least, to be drawn: lower - at the ford, where the bank
 /// runs up onto the plateau - it is sunk out of sight under the ground.
 const LEAST_FACE: f32 = 0.5;

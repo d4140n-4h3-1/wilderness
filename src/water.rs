@@ -306,7 +306,7 @@ impl Water {
                 return Self::default();
             }
         };
-        let river = ribbon(&terrain.channels[0]);
+        let river = ribbon(&terrain.channels[0], terrain);
         let mut ribbons = Vec::new();
         let mut surfaces = Vec::new();
         let mut junctions = Vec::new();
@@ -315,7 +315,7 @@ impl Water {
         let mut pool_joins: Vec<Option<Vector4<f32>>> = vec![None; pools.len()];
         for (c, channel) in terrain.channels.iter().enumerate().skip(1) {
             // As the Birch Glade joins Fern Stream: to its spring first, then to the river.
-            let mut stream = ribbon(channel);
+            let mut stream = ribbon(channel, terrain);
             let mut confluences = Vec::new();
             if let Some(p) = pools.iter().position(|(b, _)| b.outlet.is_some_and(|(_, fed)| fed == c)) {
                 match join(&stream, &pools[p].1) {
@@ -572,7 +572,7 @@ impl Surface {
 /// under the bank. A stream runs as fast across its width: a pair of points. Fern River and the
 /// upper river run fastest in their middles, as plant_life's prototype's `_FLOW_SPEED` fields: a
 /// point every meter or so across, each with its own speed.
-fn ribbon(channel: &Channel) -> Surface {
+fn ribbon(channel: &Channel, terrain: &Terrain) -> Surface {
     let points = &channel.points;
     let under = channel.under_banks();
     let columns = match channel.current {
@@ -590,8 +590,13 @@ fn ribbon(channel: &Channel) -> Surface {
             let share = k as f32 / columns as f32;
             let across = (right + left_reach) * share;
             let at = p + left * (across - right);
-            // (Never quite still: the shader carries its ripples by it.)
-            let speed = channel.speed_at(i, at.x, at.y).max(0.05);
+            // Less in the shallows, as plant_life's rivers (11b6d76); never quite still: the
+            // shader carries its ripples by it.
+            let mut speed = channel.speed_at(i, at.x, at.y);
+            if channel.current != Current::Fall {
+                speed *= crate::terrain::current_by_depth(y - terrain.height(at.x, at.y));
+            }
+            let speed = speed.max(0.05);
             let flow = Vector2::new(speed, channel.slopes[i]);
             vertices.push(Vert { position: Vector3::new(at.x, y, at.y), uv: Vector2::new(channel.distances[i], across), flow });
         }
@@ -874,10 +879,10 @@ mod tests {
     fn a_joined_stream_meets_the_river_without_overlapping_it_or_a_gap() {
         for seed in 1..6 {
             let terrain = Terrain::new(seed);
-            let river = ribbon(&terrain.channels[0]);
+            let river = ribbon(&terrain.channels[0], &terrain);
             let banks = river.boundary();
             for channel in terrain.channels[1..].iter().filter(|c| !c.falls) {
-                let (stream, center) = join(&ribbon(channel), &river).expect("reaches the river");
+                let (stream, center) = join(&ribbon(channel, &terrain), &river).expect("reaches the river");
                 // No part of it over the river: each triangle's middle is clear of it.
                 for t in &stream.triangles {
                     let middle = t.iter().map(|&i| stream.vertices[i as usize].xz()).sum::<Vector2<f32>>() / 3.0;
@@ -938,7 +943,7 @@ mod tests {
     #[test]
     fn ripples_round_what_stands_in_the_water_only() {
         let terrain = Terrain::new(1);
-        let river = ribbon(&terrain.channels[0]);
+        let river = ribbon(&terrain.channels[0], &terrain);
         let shader = ShaderResource::new_ok(Uuid::new_v4(), ResourceKind::Embedded, Shader::from_string(SHADER).expect("the shader parses"));
         let water = Ribbon::new(&river, water_material(&shader, RIVER_REFLECTION), RIVER_ROLL);
         let i = 150;

@@ -14,10 +14,12 @@
 //    and up; the normal holds its size, a number of its own and how far it rises. It rises from
 //    the foot of the fall, swells and fades, facing the eye: soft round puffs with wisps in them,
 //    as the prototype's "Soft turbulent spray".
-// 3. The droplets thrown up where it lands (the prototype's impact droplets, e1cae33): each a quad
-//    round its place in flight, its corners -1 or 1 across and up; the position where it leaves
-//    the water, the normal its speed, the tangent how far through its loop it starts, its radius
-//    and how much taller than wide. Up and out, and back down at 9.81 m/s², again and again.
+// 3. The spray thrown off the lip (the prototype's collision-baked spray, 11b6d76): each drop a
+//    quad round its place along its path, its corners the signs of its texture coordinates, which
+//    also hold how long its path lasts (x: 1 + that) and its radius in millimeters and how far
+//    through its path it starts (y: 1 + 10 x radius + that); the position where it leaves the lip,
+//    the normal its speed then; the tangent its speed after its first touch, and when that is.
+//    Two arcs under gravity, again and again, swelling in and shrinking out at either end.
 (
     name: "WildernessFalls",
 
@@ -96,10 +98,21 @@
                         return output;
                     }
                     if (properties.mode > 2.5) {
-                        // A droplet: where it is in its flight now.
-                        let interval = 2.0 * normal.y / 9.81;
-                        let flight = (properties.time + tangent.x) % interval;
-                        let place = position + normal * flight - vec3f(0.0, 4.905 * flight * flight, 0.0);
+                        // A drop of spray: where it is along its path now.
+                        let life = abs(uv.x) - 1.0;
+                        let packed = abs(uv.y) - 1.0;
+                        let millimeters = floor(packed / 10.0);
+                        let phase = packed - 10.0 * millimeters;
+                        let flight = (properties.time + phase) % life;
+                        let touch = tangent.w;
+                        var place = position + normal * flight - vec3f(0.0, 4.905 * flight * flight, 0.0);
+                        if (flight > touch) {
+                            let after = flight - touch;
+                            let bounce = position + normal * touch - vec3f(0.0, 4.905 * touch * touch, 0.0);
+                            place = bounce + tangent.xyz * after - vec3f(0.0, 4.905 * after * after, 0.0);
+                        }
+                        // In and out over its first and last few steps (3 of 1/48 s).
+                        let swell = clamp(flight / 0.0625, 0.0, 1.0) * clamp((life - flight) / 0.0625, 0.0, 1.0);
                         let eye = fyrox_cameraData.position;
                         let view = normalize(eye - place);
                         var side = cross(vec3f(0.0, 1.0, 0.0), view);
@@ -109,10 +122,11 @@
                         side = normalize(side);
                         let up = normalize(cross(view, side));
                         // (At least a pixel or so across, a few meters off, so they do not shimmer.)
-                        let radius = max(tangent.y, 0.0012 * length(eye - place));
-                        let corner = place + (side * uv.x + up * uv.y * tangent.z) * radius;
+                        let radius = max(millimeters * 0.001, 0.0012 * length(eye - place)) * swell;
+                        let corner = place + (side * sign(uv.x) + up * sign(uv.y) * 1.25) * radius;
                         output.position = fyrox_cameraData.viewProjectionMatrix * vec4f(corner, 1.0);
-                        output.life = vec2f(0.0, flight / interval);
+                        output.uv = vec2f(sign(uv.x), sign(uv.y));
+                        output.life = vec2f(0.0, flight / life);
                         return output;
                     }
                     // The spray: rising and swelling over its life, then born again.
