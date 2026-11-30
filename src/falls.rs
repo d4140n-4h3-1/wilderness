@@ -41,10 +41,8 @@ const SHADER: &str = include_str!("falls.shader");
 /// much further they spread than its, for a fall eight times as high.
 const FOAM_PATCHES: usize = 91;
 const FOAM_SPREAD: f32 = 1.5;
-/// How thick the sheet of falling water is, at most, and the share of that it has at its lip
-/// (the prototype's solidified sheet).
+/// How thick the sheet of falling water is, at most (the prototype's solidified sheet).
 const SHEET: f32 = 0.32;
-const SHEET_AT_LIP: f32 = 0.25;
 /// How many puffs of spray rise off it.
 const SPRAY: usize = 140;
 /// How opaque a puff of spray is, at most.
@@ -78,11 +76,11 @@ impl Falls {
         let landing = Vector3::new(terrain::FALL_X, terrain::RIVER_WATER + 0.026, terrain::cliff_z(terrain::FALL_X) - terrain::landing_out());
         let graph = &mut scene.graph;
         let mut parts = Vec::new();
-        // With the river's own water dropping over the lip (see `water.rs`), only its spray; else
-        // the decorated curtain, its foam and mist too.
+        // With the river's own water dropping over the lip, only its spray; else the foam and
+        // mist where the curtain lands too. (The water itself, either way, is drawn as the upper
+        // river's: see `water.rs`.)
         let mut drawn = vec![("Waterfall spray drops", 3.0, spray_paths(terrain, top, landing.z, seed))];
         if !terrain::RIVER_DROP {
-            drawn.push(("Waterfall curtain", 0.0, curtain(terrain, top, bottom, landing.z)));
             drawn.push(("Waterfall foam", 1.0, foam(landing, seed)));
             drawn.push(("Waterfall spray", 2.0, spray(landing)));
         }
@@ -98,6 +96,7 @@ impl Falls {
                 .to_base();
             parts.push((node, material));
         }
+        let _ = bottom;
         Log::info(format!(
             "Fern Falls: {:.1} m from its lip into the river in {:.2} s, {:.1} m out from the cliff, leaving the lip at {:.1} m/s",
             top - bottom,
@@ -239,13 +238,33 @@ fn spray_paths(terrain: &Terrain, top: f32, landing: f32, seed: u64) -> SurfaceD
     surface(vertices, triangles)
 }
 
-/// The curtain, as the prototype's: a broad sheet from the lip, at the upper river's water `top`,
-/// falling out to the river at `bottom`, where it lands at `landing` along z - narrowing a little
-/// as it swells, its edges ragged lower down, ridges in its face. Ballistic: leaving the lip at as
-/// much speed as carries it out to where it lands, and falling at 9.81 m/s². Its texture
-/// coordinates across it and meters down it; its normal holds how aerated it is (0 to 1) and how
-/// thick (a share of [`SHEET`]). Two faces, the back one set behind the front by its thickness.
-fn curtain(terrain: &Terrain, top: f32, bottom: f32, landing: f32) -> SurfaceData {
+/// A point of the falls' curtain (see [`curtain`]), for `water.rs` to draw as the upper river's
+/// water.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CurtainPoint {
+    pub position: Vector3<f32>,
+    /// How far across it, in meters from its western edge, and along it from where it begins on
+    /// the upper river's level water.
+    pub across: f32,
+    pub along: f32,
+    /// How fast its water runs, in meters a second.
+    pub speed: f32,
+    /// How aerated it is, 0 to 1: none on the level water, whitewater within half the fall
+    /// (plant_life 76a79b1's `_WATER_AERATION`).
+    pub air: f32,
+    /// Whether it is falling, past the lip.
+    pub falling: bool,
+}
+
+/// The curtain, as the prototype's: a broad sheet from the upper river's level water, at `top`,
+/// over the lip, falling out to the river at `bottom`, where it lands at `landing` along z -
+/// narrowing a little as it swells, its edges ragged lower down, ridges in its face. Ballistic:
+/// leaving the lip at as much speed as carries it out to where it lands, and falling at 9.81 m/s².
+/// Solid, as plant_life 76a79b1 solidifies it: a back face set behind the front by its thickness,
+/// which tapers to nearly nothing where it begins on the level water, so it joins the upper river
+/// without a seam; closed along its sides and foot, open where it joins. Its points, and its
+/// triangles.
+pub fn curtain(terrain: &Terrain, top: f32, bottom: f32, landing: f32) -> (Vec<CurtainPoint>, Vec<[u32; 3]>) {
     // Rows falling from the lip, and rows before it on the upper river's level water, from where
     // the sheet begins (plant_life 11b6d76: the join sits on level water, and the sheet rolls
     // over the lip without a seam).
@@ -254,6 +273,7 @@ fn curtain(terrain: &Terrain, top: f32, bottom: f32, landing: f32) -> SurfaceDat
     let fall_time = (2.0 * (top - bottom) / terrain::GRAVITY).sqrt();
     let shores: Vec<(f32, f32)> =
         (0..=approach).map(|k| terrain.upper_shores(terrain::JOIN_DISTANCE * (approach - k) as f32 / approach as f32)).collect();
+    let outward = |u: f32, x: f32| (terrain::cliff_z(x) - landing + terrain::curtain_bow(u)) / fall_time;
     // `r` rows down from the lip (negative: before it).
     let place = |u: f32, r: f32| {
         if r < 0.0 {
@@ -274,28 +294,37 @@ fn curtain(terrain: &Terrain, top: f32, bottom: f32, landing: f32) -> SurfaceDat
         let ridge = 0.049 * (43.0 * u + 7.0 * t + 2.0 * (6.0 * t + 9.0 * u).sin()).sin()
             + 0.025 * (107.0 * u - 15.0 * t + 3.0 * (19.0 * u + t * 4.0).sin()).sin()
             + 0.105 * (16.0 * u + 8.0 * t).sin();
-        let lip = terrain::cliff_z(x);
         let elapsed = fall_time * t;
         // Bowed: its middle carried further out than its sides.
-        let outward = (lip - landing + terrain::curtain_bow(u)) / fall_time;
-        let z = lip - outward * elapsed + ridge * t;
+        let z = terrain::cliff_z(x) - outward(u, x) * elapsed + ridge * t;
         let height = top - 0.5 * terrain::GRAVITY * elapsed * elapsed;
         Vector3::new(x, height, z)
     };
-    let mut vertices = Vec::with_capacity(2 * (columns + 1) * (rows + 1));
+    let stride = columns + 1;
+    let layer = (rows + 1) * stride;
+    let mut points = Vec::with_capacity(2 * layer);
+    let west = place(0.0, -(approach as f32)).x;
     for back in [false, true] {
+        let mut along = vec![0.0f32; stride];
         for j in 0..=rows {
             let r = j as f32 - approach as f32;
             let t = (r / falling as f32).max(0.0);
-            // How far back along the level water: clear water there, as the upper river's.
+            // How far back along the level water: 1 where it begins.
             let approaching = (-r / approach as f32).clamp(0.0, 1.0);
             for i in 0..=columns {
                 let u = i as f32 / columns as f32;
-                let surge = 0.16 * (22.0 * u + 7.0 * t).sin() + 0.12 * (54.0 * u - 3.0 * t + (11.0 * t).sin()).cos() + 0.07 * (107.0 * u + 16.0 * t).sin();
-                let air = (0.23 + 0.59 * t + surge * (0.35 + 0.65 * t) + 0.16 * t.powi(5)).clamp(0.0, 1.0) * (1.0 - approaching);
+                let front = place(u, r);
+                if j > 0 {
+                    along[i] += (front - place(u, r - 1.0)).norm();
+                }
+                // Its thickness (the prototype's solidify, 0.32 m by its weight): the body's,
+                // feathered to 1.8% of it where it begins on the level water.
                 let weight = (0.15 + 0.85 * t + 0.18 * (16.0 * u + 7.0 * t).sin() * t).clamp(0.0, 1.0);
-                let thick = SHEET * (SHEET_AT_LIP + (1.0 - SHEET_AT_LIP) * weight);
-                let mut at = place(u, r);
+                let body = 0.25 + 0.75 * weight;
+                let entry = ((1.0 - approaching) / 0.76).clamp(0.0, 1.0);
+                let feather = entry * entry * (3.0 - 2.0 * entry);
+                let thick = SHEET * (0.018 + (body - 0.018) * feather);
+                let mut at = front;
                 if back {
                     // Set behind the front: under it on the level water, toward the cliff as it
                     // falls.
@@ -303,31 +332,53 @@ fn curtain(terrain: &Terrain, top: f32, bottom: f32, landing: f32) -> SurfaceDat
                         -Vector3::y()
                     } else {
                         let e = 1.0e-3;
-                        let along = place((u + e).min(1.0), r) - place((u - e).max(0.0), r);
+                        let side = place((u + e).min(1.0), r) - place((u - e).max(0.0), r);
                         let down = place(u, r + 0.01) - place(u, (r - 0.01).max(0.0));
-                        let inward = along.cross(&down).try_normalize(1e-9).unwrap_or(Vector3::z());
+                        let inward = side.cross(&down).try_normalize(1e-9).unwrap_or(Vector3::z());
                         // (Toward the cliff where it falls, down where it still runs level.)
                         if inward.z - inward.y < 0.0 { -inward } else { inward }
                     };
                     at += inward * thick;
                 }
-                vertices.push(vertex(at, Vector2::new(u, top - at.y), Vector3::new(air, thick / SHEET, 0.0)));
+                // Clear on the level water and over the crest, aerating within half its fall.
+                let fraction = (t / 0.47).clamp(0.0, 1.0);
+                let air = fraction * fraction * (3.0 - 2.0 * fraction);
+                let speed = if r < 0.0 {
+                    terrain::upper_current(at.x, at.z)
+                } else {
+                    outward(u, front.x).hypot(terrain::GRAVITY * fall_time * t)
+                };
+                points.push(CurtainPoint { position: at, across: front.x - west, along: along[i], speed, air, falling: r >= 0.0 });
             }
         }
     }
-    let stride = (columns + 1) as u32;
-    let layer = (rows as u32 + 1) * stride;
-    let mut triangles = Vec::with_capacity(4 * columns * rows);
-    for base in [0, layer] {
-        for j in 0..rows as u32 {
-            for i in 0..columns as u32 {
-                let k = base + j * stride + i;
-                triangles.push(TriangleDefinition([k, k + stride, k + 1]));
-                triangles.push(TriangleDefinition([k + 1, k + stride, k + stride + 1]));
-            }
+    let (stride, layer) = (stride as u32, layer as u32);
+    let mut triangles = Vec::with_capacity(4 * columns * rows + 4 * (rows + columns));
+    for j in 0..rows as u32 {
+        for i in 0..columns as u32 {
+            let k = j * stride + i;
+            triangles.push([k, k + stride, k + 1]);
+            triangles.push([k + 1, k + stride, k + stride + 1]);
+            let k = k + layer;
+            triangles.push([k, k + 1, k + stride]);
+            triangles.push([k + 1, k + stride + 1, k + stride]);
         }
     }
-    surface(vertices, triangles)
+    // Its sides and its foot closed, front to back; not where it joins the upper river (an end
+    // cap there refracts like a seam).
+    let mut wall = |a: u32, b: u32| {
+        triangles.push([a, b, a + layer]);
+        triangles.push([b, b + layer, a + layer]);
+    };
+    for j in 0..rows as u32 {
+        wall(j * stride, (j + 1) * stride);
+        wall((j + 1) * stride + columns as u32, j * stride + columns as u32);
+    }
+    for i in 0..columns as u32 {
+        let k = rows as u32 * stride + i;
+        wall(k + 1, k);
+    }
+    (points, triangles)
 }
 
 /// The whitewater scattered downstream (east) of where the curtain lands at `landing`, as the
@@ -395,9 +446,21 @@ mod tests {
     fn the_curtain_falls_from_the_lip_to_the_river_out_from_the_cliff() {
         let landing = terrain::cliff_z(terrain::FALL_X) - terrain::landing_out();
         let terrain = Terrain::new(crate::game::SEED);
-        let data = curtain(&terrain, 30.2, 0.04, landing);
-        use fyrox::scene::mesh::buffer::{VertexAttributeUsage, VertexReadTrait};
-        let vertices = data.vertex_buffer.iter().map(|v| v.read_3_f32(VertexAttributeUsage::Position).unwrap()).collect::<Vec<_>>();
+        let (points, triangles) = curtain(&terrain, 30.2, 0.04, landing);
+        let vertices = points.iter().map(|p| p.position).collect::<Vec<_>>();
+        // Closed but where it joins the upper river: every side of its triangles shared by two,
+        // but for the front and back of its first row.
+        let mut sides: std::collections::HashMap<(u32, u32), u32> = Default::default();
+        for t in &triangles {
+            for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
+                *sides.entry((a.min(b), a.max(b))).or_default() += 1;
+            }
+        }
+        let open = sides.values().filter(|&&k| k != 2).count();
+        assert_eq!(open, 2 * 96 + 2, "{open} open sides");
+        // Clear where it joins, its back right under its front there.
+        let half = points.len() / 2;
+        assert!(points[48].air == 0.0 && (points[48].position - points[half + 48].position).norm() < 0.01);
         let top = vertices.iter().map(|p| p.y).fold(f32::MIN, f32::max);
         let low = vertices.iter().map(|p| p.y).fold(f32::MAX, f32::min);
         // (Its back face, set behind the front, a few centimeters lower at the foot.)

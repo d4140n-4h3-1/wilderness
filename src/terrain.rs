@@ -105,15 +105,25 @@ const UPPER_BANK: f32 = 0.9;
 /// How far out from the upper river's waterline its bank is shaped: its shoulder's reach.
 const UPPER_SHOULDER: f32 = 1.65;
 /// Whether the upper river's own water carries on over the lip and drops to Fern River, as
-/// plant_life's "continuous river drop" (bf25079) - the user's choice to try - rather than the
-/// decorated curtain, with its foam and mist, taking over from it.
-pub const RIVER_DROP: bool = true;
+/// plant_life's "continuous river drop" (bf25079), closed into a body of water as deep as it is
+/// at the lip (76a79b1) - tried, then left for plant_life's default at the user's choice: the
+/// decorated curtain taking over from it, clear runs and foam (1daf273).
+pub const RIVER_DROP: bool = false;
 /// How much further out the middle of the falls' curtain carries than its sides, bowed, in
-/// meters (plant_life 11b6d76); the river's drop does not bow.
-pub const CURTAIN_BOW: f32 = if RIVER_DROP { 0.0 } else { 0.58 };
+/// meters (plant_life 11b6d76); the river's drop bows as much (76a79b1).
+pub const CURTAIN_BOW: f32 = 0.58;
 /// How far upstream of the lip the curtain's sheet begins, on the upper river's level water; the
 /// river's own drop begins at the lip.
 pub const JOIN_DISTANCE: f32 = if RIVER_DROP { 0.0 } else { 0.9 };
+/// How far the upper river's water reaches into its banks past its waterline, at the most, so the
+/// ground itself sets the shore it shows; and how far its body's underside is buried in its bed
+/// (plant_life 76a79b1). Both none at the lip, all of it 70 cm upstream.
+pub const UPPER_BANK_OVERLAP: f32 = 0.30;
+pub const UPPER_BED_OVERLAP: f32 = 0.05;
+/// How far back the cliff's face is carved under the falls' throat, at the most, halfway up it,
+/// where the rim dips the whole of the throat's depth below the lip's water (plant_life 76a79b1:
+/// the water's outlet carried into the rock).
+pub const THROAT_RECESS: f32 = 0.60;
 /// Gravity, in meters a second a second: the falls follow it (plant_life d66343a).
 pub const GRAVITY: f32 = 9.81;
 /// How steeply the river's near bank falls from the ledge to the water: one in three.
@@ -841,6 +851,18 @@ impl Terrain {
         self.land(x, cliff_z(x) + step(x) + 0.05)
     }
 
+    /// The rock of the lip at `x`: the cliff's rim, its height and where it stands along z - what
+    /// the upper river's water goes over (the prototype's plateau rim, 76a79b1).
+    pub fn lip_rock(&self, x: f32) -> (f32, f32) {
+        (self.cliff_top(x), cliff_z(x) + rim(x))
+    }
+
+    /// The upper river's bed at `x`, `z`: the ground, or over the cliff's top where the ground
+    /// only steps up to the plateau behind the face.
+    pub fn upper_bed(&self, x: f32, z: f32) -> f32 {
+        self.height(x, z.max(cliff_z(x) + step(x) + 0.05))
+    }
+
     /// Lays Fern River along the cliff's foot as the first channel: its middle line from the
     /// world's western edge to its eastern, its water level, its waterlines at the ledge's face
     /// and where the far shore rises out of it. Its cut is the land's own.
@@ -1154,6 +1176,39 @@ impl Terrain {
             return ground;
         }
         (water / weight - BED_CLEAR).min(ground + relief / weight * most)
+    }
+
+    /// The water `x`, `z` is in, if any: its surface's height, and its current there - which way
+    /// and how fast it runs, in meters a second along x and z. A channel's runs down it as fast as
+    /// its water does there (Fern River's and the upper river's by the prototype's `_FLOW_SPEED`
+    /// field, as plant_life's notes say a swimming controller should), less in its shallows;
+    /// ponds, springs and pools lie still. Where waters meet, the highest.
+    pub fn water_at(&self, x: f32, z: f32) -> Option<(f32, Vector2<f32>)> {
+        let ground = self.height(x, z);
+        let mut found: Option<(f32, Vector2<f32>)> = None;
+        let take = |level: f32, current: Vector2<f32>, found: &mut Option<(f32, Vector2<f32>)>| {
+            if level > ground && found.is_none_or(|(highest, _)| level > highest) {
+                *found = Some((level, current));
+            }
+        };
+        self.each_near(x, z, |c, near| {
+            if near.from_waterline() < 0.0 {
+                let channel = &self.channels[c];
+                let i = near.index.min(channel.points.len() - 2);
+                let down = (channel.points[i + 1] - channel.points[i]).try_normalize(1e-6).unwrap_or_default();
+                let speed = channel.speed_at(near.index, x, z) * current_by_depth(near.water - ground);
+                take(near.water, down * speed, &mut found);
+            }
+        });
+        for basin in &self.basins {
+            if (Vector2::new(x, z) - basin.center).norm() < basin.reach() && basin.from_waterline(x, z) < 0.0 {
+                take(basin.level, Vector2::zeros(), &mut found);
+            }
+        }
+        if let Some(level) = self.pools.level(x, z) {
+            take(level, Vector2::zeros(), &mut found);
+        }
+        found
     }
 
     /// How deep the water stands over the ground at `x`, `z`, in meters: 0 out of it.
@@ -1691,7 +1746,13 @@ const STEP_MOST: f32 = 3.0;
 
 pub fn step(x: f32) -> f32 {
     let deepest = (0..=20).map(|k| bluff_offset(x, k as f32 / 20.0)).fold(rim(x), f32::max);
+    let deepest = deepest + if in_throat(x) { THROAT_RECESS } else { 0.0 };
     deepest.max(0.0) + LEDGES_IN + CLIFF_BEHIND
+}
+
+/// Whether `x` is across the falls' throat, where the upper river goes over the lip.
+pub fn in_throat(x: f32) -> bool {
+    (x - FALL_X).abs() < FALL_WIDTH * 0.5
 }
 
 /// How far out from the cliff the waterfall lands, in meters: three meters into the river past
@@ -1727,6 +1788,24 @@ pub fn plateau(x: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn water_has_a_surface_and_a_current_to_swim_in() {
+        let terrain = Terrain::new(crate::game::SEED);
+        // Dry where the player starts.
+        assert!(terrain.water_at(0.0, 0.0).is_none());
+        // Fern River: its surface, and its current running downstream (east, as it meanders) in
+        // its middle.
+        let middle = river_north(0.0) - river_width(0.0) * 0.5;
+        let (level, current) = terrain.water_at(0.0, middle).expect("Fern River");
+        assert!((level - RIVER_WATER).abs() < 0.01, "at {level}");
+        assert!(current.x > 0.5 && current.y.abs() < 0.5 * current.x, "{current:?}");
+        // The upper river running south toward the lip.
+        let (center, _, _, upper) = upper_reach(10.0);
+        let (level, current) = terrain.water_at(center, cliff_z(center) + 10.0).expect("the upper river");
+        assert!((level - upper).abs() < 0.05, "at {level}, not {upper}");
+        assert!(current.y < -0.1, "{current:?}");
+    }
 
     #[test]
     fn fern_river_runs_east_below_the_cliff_north_of_the_start() {

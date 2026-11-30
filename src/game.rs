@@ -60,12 +60,12 @@ use fyrox::{graph::SceneGraph, material::MaterialResourceExtension};
 
 /// Which forest grows, unless WILDERNESS_SEED says otherwise: the start in the open, under the sky
 /// to see the rain and snow come down and the snow build up, Fern River and the falls across it to
-/// the north; a stream 16 m off and a pond 22 m, with their bank grasses; ten birches, oaks and
-/// rowans within 30 m to turn with the seasons, and seventeen spruces, pines and firs within 20 m
-/// for the snow to lie on. It also sets the cliff's fractures and texture, its vines, the river's
-/// plants and the falls' spray, as plant_life's Fern Falls seed does. (Seeds 449, 506, 526, 562,
-/// 599 and 361 grow forests of their own round the same falls with WILDERNESS_SEED.)
-pub const SEED: u64 = 593;
+/// the north; a stream 11 m off and a pond 21 m, with their bank grasses; nine broad-leaved trees
+/// within 30 m to turn with the seasons, and sixteen spruces, pines and firs within 20 m for the
+/// snow to lie on. It also sets the cliff's fractures and texture, its vines, the river's plants
+/// and the falls' spray, as plant_life's Fern Falls seed does. (Seeds 1789, 3120, 3948, 593 and 709
+/// grow forests of their own round the same falls with WILDERNESS_SEED.)
+pub const SEED: u64 = 3608;
 /// Light from the sky on the side of things the sun is not on.
 const AMBIENT: Color = Color::opaque(128, 136, 146);
 /// The sun: warm, in the afternoon.
@@ -151,6 +151,10 @@ pub struct Wilderness {
     #[visit(skip)]
     #[reflect(hidden)]
     falls: crate::falls::Falls,
+    /// The view from under the water.
+    #[visit(skip)]
+    #[reflect(hidden)]
+    underwater: crate::underwater::Underwater,
     /// The water in the river and the streams.
     #[visit(skip)]
     #[reflect(hidden)]
@@ -320,6 +324,7 @@ impl Wilderness {
         let spawn = Vector3::new(x, terrain.height(x, z), z);
         self.terrain = Some(terrain);
         self.player = Player::spawn(&mut scene.graph, spawn);
+        self.underwater = crate::underwater::Underwater::build(&mut scene.graph, self.player.camera());
         self.flashlight = Flashlight::build(&mut scene.graph, self.player.camera());
         if self.day.is_some() {
             self.sky = Sky::build(&mut scene, self.player.camera());
@@ -699,7 +704,11 @@ impl Plugin for Wilderness {
             litter.update(&mut ctx.scenes[self.scene].graph, day);
         }
         let scene = &mut ctx.scenes[self.scene];
-        self.player.update(&mut scene.graph, ctx.dt);
+        let water = self.terrain.as_ref().and_then(|terrain| {
+            let feet = self.player.feet(&scene.graph);
+            terrain.water_at(feet.x, feet.z)
+        });
+        self.player.update(&mut scene.graph, water, ctx.dt);
         // Fallen through the ground, or off the world's edge: caught, and put back on the ground
         // at the nearest place within it - else they would fall forever.
         if let Some(terrain) = &self.terrain {
@@ -745,6 +754,23 @@ impl Plugin for Wilderness {
             rain: if self.weather_now() == crate::weather::Kind::Rain { 1.0 } else { 0.0 },
         };
         self.water.update(scene, &lights, eye, wading, ctx.dt);
+        // Under the water, if the eye has gone under.
+        if let Some(terrain) = &self.terrain {
+            let level = terrain.water_at(eye.x, eye.z).map(|(level, _)| level);
+            let camera = &scene.graph[self.player.camera()];
+            let view = [camera.look_vector(), -camera.side_vector(), camera.up_vector()].map(|v| v.try_normalize(f32::EPSILON).unwrap_or_else(Vector3::y));
+            let light = match &lit {
+                Some(lit) => crate::underwater::Light {
+                    toward: if lit.elevation > 0.0 { lit.toward_sun } else { lit.toward_moon },
+                    sun: lit.color,
+                    strength: lit.strength,
+                    ambient: lit.ambient,
+                    sky: lit.zenith,
+                },
+                None => crate::underwater::Light { toward: toward_sun, sun: SUN, strength: 1.0, ambient: AMBIENT, sky: HAZE.color },
+            };
+            self.underwater.update(&mut scene.graph, level, eye, view, crate::player::FOV, &light, ctx.dt);
+        }
         // The snow building up as it snows, and melting after; its places laid out the first time
         // it snows.
         if let (Some(weather), Some(terrain)) = (&mut self.weather, &self.terrain) {

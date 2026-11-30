@@ -20,8 +20,9 @@ you walk.
   low western end, gravel bars along its far shore; the upper river crossing the plateau, 11.5 m
   wide and 6 m deep in a rounded trough between eroded banks, narrowing and shoaling through a
   quiet lip pool to 1.8 m at the falls' edge, where its own water carries on over the lip and
-  drops 30 m under gravity into Fern River (plant_life's continuous river drop), spray thrown off
-  the lip bouncing off rock and water; still
+  drops 30 m under gravity into Fern River, bowed - not a sheet but a body of water as deep as it
+  is over the lip's rock, which is carved back under it, thinning as gravity stretches it (plant_life's
+  continuous river drop) - spray thrown off the lip bouncing off rock and water; still
   pools in the plateau's and the riverbank's hollows, filled to where they would spill. Streams
   that rise at springs and join the river, and ponds; channels and banks carved after
   plant_life's tools.
@@ -65,9 +66,9 @@ The dev profile optimizes the engine fully and the game a little (`opt-level = 1
 | --- | --- |
 | Left click | Capture the mouse (look around) |
 | Esc | Release the mouse |
-| W A S D / arrow keys | Walk |
-| Shift | Run |
-| Space | Jump |
+| W A S D / arrow keys | Walk; in deep water, swim the way you look (look down to dive) |
+| Shift | Run; swim harder |
+| Space | Jump; swim up |
 | F | Flashlight |
 | L | Lantern |
 | R | Next weather (clear → rain → snow) |
@@ -82,7 +83,7 @@ Set through environment variables, e.g. `WILDERNESS_SEED=7 WILDERNESS_WEATHER=sn
 
 | Variable | Effect |
 | --- | --- |
-| `WILDERNESS_SEED=<n>` | Grow a different forest round Fern Falls (default 593) |
+| `WILDERNESS_SEED=<n>` | Grow a different forest round Fern Falls (default 3608) |
 | `WILDERNESS_FULLSCREEN=1` | Fill the screen (windowed by default) |
 | `WILDERNESS_SPAWN=<x>,<z>` | Start at this point, in meters |
 | `WILDERNESS_VIEW=<yaw>,<pitch>` | Start with the view turned so, in degrees |
@@ -113,6 +114,8 @@ Set through environment variables, e.g. `WILDERNESS_SEED=7 WILDERNESS_WEATHER=sn
 | `src/game.rs` | The plugin: scene setup, input, the frame loop |
 | `src/terrain.rs`, `src/bed.rs` | Valley, river, streams, springs, ponds, channel beds |
 | `src/water.rs`, `src/water.shader` | Water surfaces and their shading |
+| `src/underwater.rs`, `src/underwater.shader` | The view from under the water (plant_life's river medium) |
+| `src/grade.rs` | The camera's exposure, adapting to the light |
 | `src/forest.rs` | Tree layout, waterside trees, trunk colliders |
 | `src/floor.rs`, `src/grass.rs`, `src/litter.rs` | Forest floor plants, grass and fallen branches, streamed in chunks |
 | `src/wind.rs` | Wind field and per-plant morph-target sway |

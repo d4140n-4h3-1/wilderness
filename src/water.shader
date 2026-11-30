@@ -23,6 +23,9 @@
             kind: PropertyGroup([
                 (name: "flowPhase", kind: Float(value: 0.0)),
                 (name: "bankRippleStrength", kind: Float(value: 0.0)),
+                // Wilderness: 1 to fade the ripples in the shallows by the shore, as plant_life's
+                // upper river (76a79b1: its bump 0.065 at the shore to 0.23 from 80 cm deep).
+                (name: "shoreRipple", kind: Float(value: 0.0)),
                 (name: "sunDirection", kind: Vector3(value: (-0.4234, 0.7460, -0.5141))),
                 (name: "foamStrength", kind: Float(value: 0.72)),
                 (name: "waveStrength", kind: Float(value: 1.0)),
@@ -212,6 +215,9 @@
                 const FULL_STRETCH: f32 = 2.0;
                 // Wilderness: how much of the light a wet bed sends back, against a dry one's.
                 const WET_BED: vec3f = vec3f(0.58, 0.66, 0.62);
+                // Wilderness: how thick falling water is, for the light through it (the falls'
+                // curtain is 0.08 to 0.32 m).
+                const SHEET_THICKNESS: f32 = 0.25;
                 // Rain's impact rings (plant_life a43fea9, `animate_rain_water`): one drop to each
                 // cell of a 2D Voronoi of 0.32 m cells, randomness 0.64.
                 const RAIN_CELL: f32 = 0.32;
@@ -285,6 +291,28 @@
                          + sin(w.grain) * (0.0018 * grainWeight);
                 }
 
+                // Wilderness: gradient noise, as Blender's, about 0 to 1 round 0.5, in three
+                // octaves - for the falling water's foam and ripples.
+                fn fallsGradient(i: vec2f) -> vec2f {
+                    let angle = 6.2831853 * fract(sin(dot(i, vec2f(127.1, 311.7))) * 43758.5453);
+                    return vec2f(cos(angle), sin(angle));
+                }
+                fn fallsOctave(p: vec2f) -> f32 {
+                    let i = floor(p);
+                    let f = fract(p);
+                    let s = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+                    let a = dot(fallsGradient(i), f);
+                    let b = dot(fallsGradient(i + vec2f(1.0, 0.0)), f - vec2f(1.0, 0.0));
+                    let c = dot(fallsGradient(i + vec2f(0.0, 1.0)), f - vec2f(0.0, 1.0));
+                    let d = dot(fallsGradient(i + vec2f(1.0, 1.0)), f - vec2f(1.0, 1.0));
+                    return mix(mix(a, b, s.x), mix(c, d, s.x), s.y);
+                }
+                fn fallsNoise(p: vec2f) -> f32 {
+                    let n = fallsOctave(p) + 0.5 * fallsOctave(p * 2.03 + vec2f(17.0, 3.0))
+                          + 0.25 * fallsOctave(p * 4.11 + vec2f(5.0, 29.0));
+                    return clamp(0.5 + 0.75 * n / 1.75 * 1.4, 0.0, 1.0);
+                }
+
                 fn linearDepth(z: f32) -> f32 {
                     return (fyrox_cameraData.zFar * fyrox_cameraData.zNear)
                          / (fyrox_cameraData.zFar - z * fyrox_cameraData.zRange);
@@ -336,9 +364,19 @@
                     let eye = fyrox_cameraData.position - worldPosition;
                     let eyeDistance = max(length(eye), 0.001);
                     let viewDir = eye / eyeDistance;
-                    let pathLength = clamp((linearDepth(sceneDepth) - fragmentDepth)
-                                           * eyeDistance / max(fragmentDepth, 0.001), 0.0, 10.0);
-                    let bedDepth = pathLength * clamp(abs(viewDir.y), 0.12, 1.0);
+                    let sceneGap = clamp((linearDepth(sceneDepth) - fragmentDepth)
+                                         * eyeDistance / max(fragmentDepth, 0.001), 0.0, 10.0);
+                    // Wilderness: which way the surface itself faces - for falling water (its
+                    // flow's fall -1 or less: the falls' curtain, or the upper river's drop),
+                    // which is no level water. Light goes through such a sheet only as far as it
+                    // is thick (as plant_life's transmission does), not on to the rock behind it;
+                    // nor does it lie on a bed, to show shallows, shore foam or caustics.
+                    var sheetNormal = cross(dpdx(worldPosition), dpdy(worldPosition));
+                    sheetNormal = sheetNormal * sign(dot(sheetNormal, viewDir)) / max(length(sheetNormal), 0.0000001);
+                    let inSheet = flow.y < -0.5;
+                    let pathLength = select(sceneGap,
+                        min(sceneGap, SHEET_THICKNESS / max(abs(dot(viewDir, sheetNormal)), 0.25)), inSheet);
+                    let bedDepth = select(pathLength * clamp(abs(viewDir.y), 0.12, 1.0), 2.0, inSheet);
                     let contact = smoothstep(0.0, 0.043, pathLength);
 
                     // Wilderness: the waves carried downstream at this stretch's speed, by gravity, in
@@ -366,8 +404,9 @@
                     let bankDetail = 1.0 - smoothstep(0.55, 2.5, fwidth(bankPhase));
                     let bankRipple = 0.0018 * properties.bankRippleStrength * clamp(speed / FULL_STRETCH, 0.0, 1.0)
                                    * bankBand * bankDetail * sin(bankPhase + 0.55 * bankBend);
+                    let shallowRipple = mix(1.0, mix(0.065 / 0.23, 1.0, smoothstep(0.0, 0.8, bedDepth)), properties.shoreRipple);
                     let wave = bankRipple + (waveHeight(wa, broadWeight, fineWeight, grainWeight) * weightA
-                              + waveHeight(wb, broadWeight, fineWeight, grainWeight) * (1.0 - weightA)) * rough;
+                              + waveHeight(wb, broadWeight, fineWeight, grainWeight) * (1.0 - weightA)) * rough * shallowRipple;
 
                     // Use a level tangent plane so the ribbon's triangle slopes cannot
                     // imprint stripes on the optical normal.
@@ -403,10 +442,6 @@
                     // How wide a pixel is here, in rain's cells (see below): taken before any pixel
                     // returns, as derivatives must be.
                     let rainPixel = length(fwidth(worldPosition.xz)) / RAIN_CELL;
-                    // Wilderness: which way the surface itself faces - for the upper river's drop
-                    // over the falls' lip (its flow's fall -1), which is no level water.
-                    var sheetNormal = cross(dpdx(worldPosition), dpdy(worldPosition));
-                    sheetNormal = sheetNormal * sign(dot(sheetNormal, viewDir)) / max(length(sheetNormal), 0.0000001);
                     if (contact < 0.001) {
                         return vec4f(0.0);
                     }
@@ -424,8 +459,16 @@
                     }
                     var normal = channelNormal;
                     if (fall < -0.5) {
-                        // The drop: shaded as it faces, its ripples running down it.
-                        normal = normalize(sheetNormal + 0.6 * (tangentNormal - upward) + vec3f(-capillary.x, 0.0, -capillary.y));
+                        // Falling water: shaded as it faces, rippled in its own plane by streaks
+                        // falling with it (the level water's waves, worked out on a level plane,
+                        // break up on a falling one).
+                        let streaks = vec2f(worldPosition.x * 3.0 + worldPosition.z * 2.5,
+                                            (worldPosition.y + properties.flowTime * 8.64) * 0.7);
+                        let h = fallsNoise(streaks);
+                        let e = 0.03;
+                        let acrossSlope = (fallsNoise(streaks + vec2f(3.0 * e, 0.0)) - h) / e;
+                        let downSlope = (fallsNoise(streaks + vec2f(0.0, 0.7 * e)) - h) / e;
+                        normal = normalize(sheetNormal - 0.06 * vec3f(acrossSlope, downSlope, 0.0));
                     }
                     var commonA = 0.0;
                     var commonB = 0.0;
@@ -586,6 +629,17 @@
                     // Wilderness: white water where it falls steeply.
                     let whiteWater = smoothstep(0.08, 0.2, fall) * 0.35;
                     foam = max(foam, whiteWater * smoothstep(0.80, 0.97, mix(patchesB, patchesA, weightA)) * fineWeight * properties.foamStrength);
+                    // Wilderness: the falls' curtain (its fall -1 less how aerated it is): plant_life's
+                    // clear runs between bands of foam (1daf273) - its noise (scale 4.7 over
+                    // 1.35, 1.1 and 0.31 a meter across, along and up) drifting down it at 0.36 m a
+                    // frame, foam from 0.37 to 0.68 of it, at most 0.84, as aerated as it is.
+                    var curtainFoam = 0.0;
+                    if (fall < -0.5) {
+                        let aeration = clamp(-fall - 1.0, 0.0, 1.0);
+                        let drifting = vec2f(worldPosition.x * 6.35 + worldPosition.z * 5.17,
+                                             (worldPosition.y + properties.flowTime * 8.64) * 1.46);
+                        curtainFoam = smoothstep(0.37, 0.68, fallsNoise(drifting)) * 0.84 * aeration;
+                    }
 
                     // Convert premultiplied terms to the forward pass's straight-alpha blend.
                     let bodyWeight = absorption * (1.0 - fresnel);
@@ -597,7 +651,7 @@
                     let refraction = clamp(properties.sceneColorWeight, 0.0, 1.0)
                         * smoothstep(0.02, 0.10, pathLength)
                         * (1.0 - smoothstep(1.6, 3.6, pathLength))
-                        * (1.0 - smoothstep(28.0, 58.0, eyeDistance))
+                        * select(1.0 - smoothstep(28.0, 58.0, eyeDistance), 1.0, inSheet)
                         * (1.0 - smoothstep(0.65, 0.95, fresnel));
                     if (refraction > 0.0) {
                         let size = vec2f(textureDimensions(fyrox_sceneColor_tex, 0));
@@ -605,7 +659,9 @@
                         let incident = -viewDir;
                         let transmitted = refract(incident, normal, 1.0 / 1.333);
                         let surfaceClip = fyrox_cameraData.viewProjectionMatrix * vec4f(worldPosition, 1.0);
-                        let travel = min(pathLength, 2.4);
+                        // (Through falling water, on to what is behind it: the sheet bends the
+                        // view of it by its ripples.)
+                        let travel = min(select(pathLength, sceneGap, inSheet), 2.4);
                         let targetClip = fyrox_cameraData.viewProjectionMatrix
                             * vec4f(worldPosition + transmitted * travel, 1.0);
                         var sampleUv = screen;
@@ -640,7 +696,7 @@
                         // Wilderness: a bed under water is wet - darker, and a little green
                         // from what grows on its stones - so that even a few centimeters of
                         // clear water show where they lie, as a stream's do.
-                        bed *= WET_BED;
+                        bed *= select(WET_BED, vec3f(1.0), inSheet);
                         let transmission = exp(-properties.extinction * pathLength);
                         let inScatter = body * (vec3f(1.0) - transmission);
                         let throughWater = (bed * transmission + inScatter) * (1.0 - fresnel);
@@ -649,6 +705,18 @@
                     }
                     premultiplied = mix(premultiplied, vec3f(0.68, 0.76, 0.68) * mix(0.16, 1.0, daylight) * surfaceLight, foam);
                     alpha = mix(alpha, 1.0, foam);
+                    if (fall < -0.5) {
+                        // Wilderness: aerated, it scatters what it does not let through - plant_life's
+                        // whitewater base colour (1daf273), where its transmission (0.62, more
+                        // by 0.16 as it aerates) leaves off.
+                        let aeration = clamp(-fall - 1.0, 0.0, 1.0);
+                        let whitewater = vec3f(0.16 + 0.82 * aeration, 0.29 + 0.69 * aeration, 0.32 + 0.66 * aeration);
+                        let scattered = (0.38 - 0.16 * aeration) * aeration;
+                        premultiplied = mix(premultiplied, whitewater * mix(0.16, 1.0, daylight) * surfaceLight, scattered);
+                        alpha = mix(alpha, 1.0, scattered);
+                    }
+                    premultiplied = mix(premultiplied, vec3f(0.91, 0.96, 0.95) * mix(0.16, 1.0, daylight) * surfaceLight, curtainFoam);
+                    alpha = mix(alpha, 1.0, curtainFoam);
 
                     // Wilderness: hazed as the fog pass would have.
                     let hazeReach = max(eyeDistance - properties.hazeStart, 0.0);

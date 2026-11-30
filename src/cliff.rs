@@ -88,7 +88,15 @@ fn relief(x: f32, z: f32, foot: f32, top: f32, phase: f32) -> f32 {
     let ledge = ledge.min(terrain::LEDGES_IN);
     let face = (terrain::bluff_offset(x, v) - terrain::bluff_offset(x, 1.0) * v) * (v * 3.3).clamp(0.0, 1.0);
     let face = face.max(-0.28 - 1.6 * ((z - foot - 1.75) / 1.35).clamp(0.0, 1.0));
-    terrain::rim(x) * v + face + ledge
+    // Carved back under the falls' throat, the water's outlet carried into the rock (plant_life
+    // 76a79b1).
+    let recess = if terrain::in_throat(x) {
+        let lip = terrain::upper_reach(0.0).3;
+        terrain::THROAT_RECESS * ((lip - top) / terrain::THROAT_DEPTH).clamp(0.0, 1.0) * (std::f32::consts::PI * v).sin().powi(2)
+    } else {
+        0.0
+    };
+    terrain::rim(x) * v + face + ledge + recess
 }
 
 /// The prototype's bedding planes (its `bed_height`): the plane at `elevation`, dipping and

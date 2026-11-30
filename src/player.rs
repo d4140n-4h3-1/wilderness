@@ -1,9 +1,9 @@
-//! The player: a capsule-shaped rigid body that walks, runs and jumps, with a camera at eye
-//! height that the mouse turns.
+//! The player: a capsule-shaped rigid body that walks, runs, jumps, wades and swims, with a
+//! camera at eye height that the mouse turns.
 
 use fyrox::{
     core::{
-        algebra::{Point3, UnitQuaternion, Vector3},
+        algebra::{Point3, UnitQuaternion, Vector2, Vector3},
         pool::Handle,
     },
     keyboard::KeyCode,
@@ -28,6 +28,21 @@ const TO_EYES: f32 = 0.75;
 /// How fast the player walks and runs, in meters per second.
 const WALK: f32 = 3.5;
 const RUN: f32 = 7.0;
+/// How fast the player swims, and swims hard (running), in meters a second: a steady breaststroke
+/// and a crawl.
+const SWIM: f32 = 1.2;
+const SWIM_HARD: f32 = 2.0;
+/// How deep the water has to be over the feet for the player to swim, not wade: chest deep; and
+/// how shallow, swimming, before they stand again with their feet on the bottom.
+const SWIM_DEPTH: f32 = 1.25;
+const STAND_DEPTH: f32 = 1.05;
+/// How far under the surface the feet hang, floating: the eyes 20 cm over it.
+const FLOATING: f32 = TO_FEET + TO_EYES - 0.2;
+/// How quickly the water brings the player to the way they swim, as a share a second: its drag.
+const WATER_DRAG: f32 = 3.0;
+/// How much wading slows the player, in water up to their chest: a little at the knee, half at
+/// the waist.
+const WADING: f32 = 0.6;
 /// How fast the player leaves the ground when jumping, in meters per second.
 const JUMP: f32 = 4.8;
 /// How quickly the player can change direction in the air, as a share per second.
@@ -36,6 +51,8 @@ const AIR_CONTROL: f32 = 2.0;
 const SENSITIVITY: f32 = 0.0025;
 /// How far the view tips up or down, in radians: not quite straight.
 const PITCH_LIMIT: f32 = 1.5;
+/// The view's field, top to bottom, in radians.
+pub const FOV: f32 = 75.0 * std::f32::consts::PI / 180.0;
 /// How far the camera sees, in meters: the haze has all but hidden everything by then.
 const VIEW: f32 = 400.0;
 
@@ -59,6 +76,8 @@ pub struct Player {
     yaw: f32,
     pitch: f32,
     held: Held,
+    /// Whether the player is swimming.
+    swimming: bool,
 }
 
 impl Player {
@@ -71,9 +90,12 @@ impl Player {
                     .build(),
             ),
         )
-        .with_fov(75f32.to_radians())
+        .with_fov(FOV)
         .with_z_near(0.05)
         .with_z_far(VIEW)
+        // Seeing as a camera does: adapting to the light (see `grade.rs`).
+        .with_exposure(crate::grade::EXPOSURE)
+        .with_hdr_adaptation_speed(crate::grade::ADAPTATION)
         .build(graph)
         .to_base();
 
@@ -174,8 +196,9 @@ impl Player {
         self.held = Held::default();
     }
 
-    /// Moves the player on by `dt` seconds, as the held keys say.
-    pub fn update(&mut self, graph: &mut Graph, dt: f32) {
+    /// Moves the player on by `dt` seconds, as the held keys say, in `water` (its surface's
+    /// height and its current - see `Terrain::water_at`) where their feet are, if any.
+    pub fn update(&mut self, graph: &mut Graph, water: Option<(f32, Vector2<f32>)>, dt: f32) {
         graph[self.camera].local_transform_mut().set_rotation(
             UnitQuaternion::from_axis_angle(&Vector3::y_axis(), self.yaw)
                 * UnitQuaternion::from_axis_angle(&Vector3::x_axis(), self.pitch),
@@ -192,12 +215,45 @@ impl Player {
             wish = direction * if self.held.run { RUN } else { WALK };
         }
 
+        // How deep the feet are in the water: swimming from chest deep, standing again once the
+        // feet are on the bottom and it is shallower.
+        let feet = self.feet(graph);
+        let (level, current) = water.unwrap_or((f32::MIN, Vector2::zeros()));
+        let immersion = (level - feet.y).max(0.0);
+        self.swimming = immersion > SWIM_DEPTH || (self.swimming && !(grounded && immersion < STAND_DEPTH));
+        let current = Vector3::new(current.x, 0.0, current.y);
+
         let body = &mut graph[self.body];
+        // The water bears the swimmer up: gravity is the swimming's own.
+        body.set_gravity_scale(if self.swimming { 0.0 } else { 1.0 });
         let mut velocity = body.lin_vel();
-        if grounded {
+        if self.swimming {
+            // The way they look, down or up too: diving, or making for the surface.
+            let look = Vector3::new(self.yaw.sin() * self.pitch.cos(), -self.pitch.sin(), self.yaw.cos() * self.pitch.cos());
+            let mut stroke = look * axis(self.held.forward || crate::walking(), self.held.back)
+                + right * axis(self.held.right, self.held.left);
+            if self.held.jump {
+                stroke.y += 1.0;
+            }
+            if let Some(direction) = stroke.try_normalize(f32::EPSILON) {
+                stroke = direction * if self.held.run { SWIM_HARD } else { SWIM };
+            }
+            // Afloat, or diving: borne up toward floating at the surface, the eyes over it, unless
+            // swimming down; never on up out of it.
+            let under = immersion - FLOATING;
+            let buoyancy = if stroke.y < -0.2 { 0.25 } else { (under * 1.5).clamp(-1.5, 0.8) };
+            let mut wish = stroke + current + Vector3::new(0.0, buoyancy, 0.0);
+            if under < 0.0 {
+                wish.y = wish.y.min(under * 2.0);
+            }
+            velocity += (wish - velocity) * (WATER_DRAG * dt).min(1.0);
+        } else if grounded {
+            // Wading: slowed by the water, pushed along by its current, the deeper the more.
+            let deep = (immersion / SWIM_DEPTH).clamp(0.0, 1.0);
+            let wish = wish * (1.0 - WADING * deep) + current * 0.5 * deep;
             velocity.x = wish.x;
             velocity.z = wish.z;
-            if self.held.jump {
+            if self.held.jump && immersion < 0.8 {
                 velocity.y = JUMP;
             }
         } else {

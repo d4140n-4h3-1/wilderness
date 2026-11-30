@@ -348,11 +348,22 @@ impl Water {
             }
             // (Its bed's gravel only under its level water, not under its drop.)
             surfaces.push(stream.corners());
+            if channel.current == Current::Upper {
+                // Its ripples fading in its shallows by the shore (plant_life 76a79b1).
+                material.data_ref().set_property("shoreRipple", 1.0f32);
+            }
             let mut stream = stream;
+            let mut drawn = None;
             if channel.falls && crate::terrain::RIVER_DROP {
                 stream = drop_over_lip(stream, channel);
+                drawn = Some(water_body(&stream, channel, terrain));
             }
-            stream.build(scene, channel.name, &material);
+            drawn.as_ref().unwrap_or(&stream).build(scene, channel.name, &material);
+            if channel.falls && !crate::terrain::RIVER_DROP {
+                // The falls' curtain, in the upper river's own water (plant_life 76a79b1).
+                curtain(&stream, channel, terrain).build(scene, "Waterfall curtain", &material);
+            }
+            // (Things stand in its surface, not in its body's underside.)
             ribbons.push(Ribbon::new(&stream, material, STREAM_ROLL));
         }
         for ((pool, surface), joined) in pools.iter().zip(&pool_joins) {
@@ -586,8 +597,9 @@ const DROP_ROWS: usize = 80;
 
 /// The upper river's water carried on over the lip and down to Fern River, as plant_life's
 /// continuous river drop (bf25079): its last row across, at the lip, continued in rows falling as
-/// anything does - out at the speed that carries it to where it lands, down ever faster - each
-/// running as fast as it falls, its texture coordinates on down along it.
+/// anything does - out at the speed that carries it to where it lands, bowed (76a79b1: its middle
+/// carried further out than its sides), down ever faster - each running as fast as it falls, its
+/// texture coordinates on down along it.
 fn drop_over_lip(mut surface: Surface, channel: &Channel) -> Surface {
     let stride = ribbon_columns(channel) as usize + 1;
     let lip_row: Vec<Vert> = surface.vertices[surface.vertices.len() - stride..].to_vec();
@@ -601,6 +613,8 @@ fn drop_over_lip(mut surface: Surface, channel: &Channel) -> Surface {
         let elapsed = fall_time * fraction;
         let row = surface.vertices.len() as u32;
         for (i, lip) in lip_row.iter().enumerate() {
+            // (Its columns from the west, as the prototype's.)
+            let landing = landing - crate::terrain::curtain_bow(i as f32 / (stride - 1) as f32);
             let outward = (lip.position.z - landing) / fall_time;
             let at = Vector3::new(
                 lip.position.x,
@@ -624,6 +638,89 @@ fn drop_over_lip(mut surface: Surface, channel: &Channel) -> Surface {
     surface
 }
 
+/// The upper river's water and its drop, `surface` (as [`drop_over_lip`] carries it on), closed
+/// into a body of water on its back and sides, as plant_life's `add_water_body` (76a79b1): each
+/// point of it set back into the water - by as deep as the water is over the lip's rock, thinned
+/// as gravity stretches it down the drop, never back past the rock; at the lip, down to the rock;
+/// along the river, down into its bed - and the edges of the two joined by walls.
+fn water_body(surface: &Surface, channel: &Channel, terrain: &Terrain) -> Surface {
+    let stride = ribbon_columns(channel) as usize + 1;
+    let count = surface.vertices.len();
+    let rows = count / stride;
+    let lip_row = channel.points.len() - 1;
+    let lip_level = surface.vertices[lip_row * stride].position.y;
+    let rocks: Vec<(f32, f32)> = (0..stride).map(|i| terrain.lip_rock(surface.vertices[lip_row * stride + i].position.x)).collect();
+    let mut vertices = surface.vertices.clone();
+    for (index, front) in surface.vertices.iter().enumerate() {
+        let (row, column) = (index / stride, index % stride);
+        let point = front.position;
+        let (rock_height, rock_z) = rocks[column];
+        let back = if row > lip_row {
+            // Upstream along it, from the row below to the row above; into it, square to that,
+            // across (toward the cliff down the drop, down on level water).
+            let before = surface.vertices[(index + stride).min((rows - 1) * stride + column)].position;
+            let after = surface.vertices[index.saturating_sub(stride).max(column)].position;
+            let upstream = after - before;
+            let inward = Vector3::new(0.0, -upstream.z, upstream.y).try_normalize(1e-9).unwrap_or(Vector3::z());
+            let t = (row - lip_row) as f32 / (rows - 1 - lip_row) as f32;
+            let lip_thickness = (lip_level - rock_height).max(0.018);
+            // Gravity stretches the body as it leaves the bed.
+            let thickness = lip_thickness / (1.0 + 16.0 * t * t).sqrt();
+            let mut back = point + inward * thickness;
+            back.z = back.z.min(rock_z);
+            back
+        } else if row == lip_row {
+            Vector3::new(point.x, (point.y - 0.018).min(rock_height), rock_z)
+        } else {
+            let distance = channel.points[row].y - crate::terrain::cliff_z(channel.points[row].x);
+            let burial = crate::terrain::UPPER_BED_OVERLAP * (distance / 0.70).clamp(0.0, 1.0);
+            let bed = terrain.upper_bed(point.x, point.z);
+            Vector3::new(point.x, (point.y - 0.018).min(bed - burial), point.z)
+        };
+        vertices.push(Vert { position: back, ..*front });
+    }
+    // Its edges: the sides each triangle has that no other shares.
+    let mut edges: HashMap<(u32, u32), bool> = HashMap::new();
+    for t in &surface.triangles {
+        for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
+            if edges.remove(&(b, a)).is_none() {
+                edges.insert((a, b), true);
+            }
+        }
+    }
+    let n = count as u32;
+    let mut triangles = surface.triangles.clone();
+    triangles.extend(surface.triangles.iter().map(|&[a, b, c]| [c + n, b + n, a + n]));
+    for &(a, b) in edges.keys() {
+        triangles.push([b, a, a + n]);
+        triangles.push([b, a + n, b + n]);
+    }
+    Surface { vertices, triangles }
+}
+
+/// The falls' curtain (see [`crate::falls::curtain`]) as water, going on from the upper river's
+/// `surface` where it ends on its level water: its texture coordinates carried on along it and
+/// across from its western edge; its flow its speed, and, once over the lip, how aerated it is
+/// (its fall -1 less that: shaded as it faces, its foam drifting down it - see `water.shader`).
+fn curtain(surface: &Surface, channel: &Channel, terrain: &Terrain) -> Surface {
+    let stride = ribbon_columns(channel) as usize + 1;
+    let end = &surface.vertices[surface.vertices.len() - stride];
+    let top = channel.water(channel.points.len() - 1);
+    let bottom = crate::terrain::RIVER_WATER + 0.026;
+    let landing = crate::terrain::cliff_z(crate::terrain::FALL_X) - crate::terrain::landing_out();
+    let (points, triangles) = crate::falls::curtain(terrain, top, bottom, landing);
+    let west = points[0].position.x - points[0].across;
+    let vertices = points
+        .iter()
+        .map(|p| Vert {
+            position: p.position,
+            uv: Vector2::new(end.uv.x + p.along, end.uv.y + p.across + (west - end.position.x)),
+            flow: Vector2::new(p.speed.max(0.05), if p.falling { -1.0 - p.air } else { 0.0 }),
+        })
+        .collect();
+    Surface { vertices, triangles }
+}
+
 /// The ribbon along the whole of `channel`, at its water's height: a row of points across it at
 /// each of its points, from its right edge to its left, each edge at its bank's waterline and on
 /// under the bank. A stream runs as fast across its width: a pair of points. Fern River and the
@@ -638,7 +735,14 @@ fn ribbon(channel: &Channel, terrain: &Terrain) -> Surface {
     for (i, &p) in points.iter().enumerate() {
         let left = side_of(points, i);
         let [right_line, left_line] = channel.waterlines[i];
-        let (right, left_reach) = (right_line + under, left_line + under);
+        let (right, left_reach) = if channel.current == Current::Upper {
+            // Into its banks only as far as they rise out of its water (plant_life 76a79b1).
+            let distance = p.y - crate::terrain::cliff_z(p.x);
+            let level = channel.water(i);
+            (right_line + buried_edge(terrain, p - left * right_line, -left, distance, level), left_line + buried_edge(terrain, p + left * left_line, left, distance, level))
+        } else {
+            (right_line + under, left_line + under)
+        };
         let y = channel.water(i);
         for k in 0..stride {
             let share = k as f32 / columns as f32;
@@ -665,6 +769,29 @@ fn ribbon(channel: &Channel, terrain: &Terrain) -> Surface {
         })
         .collect();
     Surface { vertices, triangles }
+}
+
+/// How far past the upper river's waterline at `shore`, out along `out`, its water reaches into
+/// the bank `distance` meters inland of the lip, at `level`: plant_life's `buried_edge` (76a79b1),
+/// out to where the bank stands highest over the water within [`UPPER_BANK_OVERLAP`] (less near
+/// the lip), stopping once it stands 4.5 cm over it.
+///
+/// [`UPPER_BANK_OVERLAP`]: crate::terrain::UPPER_BANK_OVERLAP
+fn buried_edge(terrain: &Terrain, shore: Vector2<f32>, out: Vector2<f32>, distance: f32, level: f32) -> f32 {
+    let most = crate::terrain::UPPER_BANK_OVERLAP * (distance / 0.70).clamp(0.0, 1.0);
+    let (mut best, mut highest) = (0.0, level);
+    for step in 1..25 {
+        let reach = most * step as f32 / 24.0;
+        let at = shore + out * reach;
+        let height = terrain.upper_bed(at.x, at.y);
+        if height > highest {
+            (best, highest) = (reach, height);
+            if height >= level + 0.045 {
+                break;
+            }
+        }
+    }
+    best
 }
 
 /// The pools' water, as the tool's `add_terrain_pools` lays it: each of the ground's triangles
@@ -1014,5 +1141,38 @@ mod tests {
         assert!(water.contact(rock(p, y + 0.1, y + 0.6).0, rock(p, y + 0.1, y + 0.6).1).is_none());
         let dry = p + side_of(&terrain.channels[0].points, i) * 10.0;
         assert!(water.contact(rock(dry, y - 0.4, y + 0.3).0, rock(dry, y - 0.4, y + 0.3).1).is_none());
+    }
+
+    #[test]
+    fn the_drop_is_a_closed_body_as_deep_as_the_water_over_the_lip() {
+        let terrain = Terrain::new(crate::game::SEED);
+        let channel = terrain.channels.iter().find(|c| c.falls).expect("an upper river");
+        let front = drop_over_lip(ribbon(channel, &terrain), channel);
+        let body = water_body(&front, channel, &terrain);
+        let n = front.vertices.len();
+        // Closed: every side of every triangle shared with one other, wound the other way.
+        let mut sides: HashMap<(u32, u32), i32> = HashMap::new();
+        for t in &body.triangles {
+            for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
+                *sides.entry((a.min(b), a.max(b))).or_default() += 1;
+            }
+        }
+        assert!(sides.values().all(|&k| k == 2), "{} open sides", sides.values().filter(|&&k| k != 2).count());
+        let stride = ribbon_columns(channel) as usize + 1;
+        let lip_row = channel.points.len() - 1;
+        let middle = lip_row * stride + stride / 2;
+        // Over a meter and a half deep in the middle of the lip, down to its rock.
+        let deep = body.vertices[middle].position.y - body.vertices[middle + n].position.y;
+        assert!(deep > 1.5, "only {deep} m deep at the lip");
+        // Thinner at the foot of the drop than at its top, and never back inside the rock.
+        let rows = n / stride;
+        let thick = |row: usize| (body.vertices[row * stride + stride / 2].position - body.vertices[row * stride + stride / 2 + n].position).norm();
+        assert!(thick(rows - 1) < thick(lip_row + 1) * 0.5, "{} at the foot, {} at the top", thick(rows - 1), thick(lip_row + 1));
+        for row in lip_row..rows {
+            for column in 0..stride {
+                let back = body.vertices[row * stride + column + n].position;
+                assert!(back.z <= terrain.lip_rock(back.x).1 + 0.05, "{back:?} inside the rock");
+            }
+        }
     }
 }
