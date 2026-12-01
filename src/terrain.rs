@@ -141,7 +141,7 @@ const HILL_SIZE: f32 = 38.0;
 /// How many streams run down into the river.
 const STREAMS: usize = 3;
 /// The ground's triangles' size, and its squares', in meters.
-const SPACING: f32 = 0.5;
+pub const SPACING: f32 = 0.5;
 /// (Large: Candelite gives each mesh cards of at most 256 texels a side, so the ground's cards
 /// are a 0.42 m texel at this size, and the whole ground fits its atlas; nine squares still let
 /// those out of view be culled, and Yoctite culls the rest cluster by cluster.)
@@ -1509,10 +1509,16 @@ impl Terrain {
                 let x = origin.x + i as f32 * SPACING;
                 let z = origin.y + j as f32 * SPACING;
                 let y = self.height(x, z);
-                // The normal across the neighbours either side.
+                // The normal across the neighbours either side - from the one side alone where
+                // the other drops away (at the cliff's top, the ledge 29 m below tipped the
+                // plateau's edge toward it and shaded a line along it).
                 let e = SPACING;
-                let dx = self.height(x + e, z) - self.height(x - e, z);
-                let dz = self.height(x, z + e) - self.height(x, z - e);
+                let slope = |behind: f32, ahead: f32| {
+                    let (back, on) = (y - behind, ahead - y);
+                    if (on - back).abs() > 1.0 { if on.abs() < back.abs() { 2.0 * on } else { 2.0 * back } } else { on + back }
+                };
+                let dx = slope(self.height(x - e, z), self.height(x + e, z));
+                let dz = slope(self.height(x, z - e), self.height(x, z + e));
                 let normal = Vector3::new(-dx, 2.0 * e, -dz).normalize();
                 vertices.push(StaticVertex {
                     position: Vector3::new(x, y, z),

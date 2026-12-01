@@ -60,12 +60,12 @@ use fyrox::{graph::SceneGraph, material::MaterialResourceExtension};
 
 /// Which forest grows, unless WILDERNESS_SEED says otherwise: the start in the open, under the sky
 /// to see the rain and snow come down and the snow build up, Fern River and the falls across it to
-/// the north; a stream 11 m off and a pond 21 m, with their bank grasses; nine broad-leaved trees
-/// within 30 m to turn with the seasons, and sixteen spruces, pines and firs within 20 m for the
+/// the north; a stream 11 m off and a pond 24 m, with their bank grasses; six broad-leaved trees
+/// within 30 m to turn with the seasons, and thirteen spruces, pines and firs within 20 m for the
 /// snow to lie on. It also sets the cliff's fractures and texture, its vines, the river's plants
-/// and the falls' spray, as plant_life's Fern Falls seed does. (Seeds 1789, 3120, 3948, 593 and 709
-/// grow forests of their own round the same falls with WILDERNESS_SEED.)
-pub const SEED: u64 = 3608;
+/// and the falls' spray, as plant_life's Fern Falls seed does. (Seeds 4203, 3608, 4028, 4251 and
+/// 1789 grow forests of their own round the same falls with WILDERNESS_SEED.)
+pub const SEED: u64 = 4189;
 /// Light from the sky on the side of things the sun is not on.
 const AMBIENT: Color = Color::opaque(128, 136, 146);
 /// The sun: warm, in the afternoon.
@@ -293,9 +293,13 @@ impl Wilderness {
         let terrain = Terrain::new(seed());
         let mut bare = Material::standard();
         bare.set_property("diffuseColor", GROUND);
-        self.ground = terrain.build_ground(&mut scene.graph, &MaterialResource::new_embedded(bare));
-        let rock = crate::cliff::material(seed());
-        self.cliff = crate::cliff::build(&mut scene.graph, &terrain, &rock);
+        let bare = MaterialResource::new_embedded(bare);
+        self.ground = terrain.build_ground(&mut scene.graph, &bare);
+        let rock = crate::cliff::material(seed(), &terrain);
+        let (cliff, cliff_top) = crate::cliff::build(&mut scene.graph, &terrain, &rock, &bare);
+        self.cliff = cliff;
+        // (The cliff's top is ground, for the loam to cover.)
+        self.ground.extend(cliff_top);
         // What clings to the cliff and grows under the river, as plant_life's Fern Falls.
         crate::cliff::vines(&mut scene.graph, &terrain, seed());
         crate::river_plants::build(&mut scene.graph, &terrain, seed());

@@ -504,6 +504,9 @@ struct Vert {
     position: Vector3<f32>,
     uv: Vector2<f32>,
     flow: Vector2<f32>,
+    /// How much its ripples smooth out, 0 to 1: the curtain's clear crest, over the lip (plant_life
+    /// 80a17a9's `_WATER_CREST`); none elsewhere.
+    crest: f32,
 }
 
 impl Vert {
@@ -517,6 +520,7 @@ impl Vert {
             position: self.position.lerp(&other.position, t),
             uv: self.uv.lerp(&other.uv, t),
             flow: self.flow.lerp(&other.flow, t),
+            crest: self.crest + (other.crest - self.crest) * t,
         }
     }
 }
@@ -559,10 +563,11 @@ impl Surface {
             .map(|v| StaticVertex {
                 position: v.position,
                 tex_coord: v.uv,
-                // Not a normal: how fast the water runs here, and how steeply it falls, for the
+                // Not a normal: how fast the water runs here, how steeply it falls and how
+                // smooth its crest is (see `Vert`), for the
                 // shader to carry the ripples along by (the water's surface is flat but for its
                 // ripples, which the shader tilts itself).
-                normal: Vector3::new(v.flow.x, v.flow.y, 0.0),
+                normal: Vector3::new(v.flow.x, v.flow.y, v.crest),
                 tangent: Vector4::new(1.0, 0.0, 0.0, 1.0),
             })
             .collect();
@@ -625,7 +630,7 @@ fn drop_over_lip(mut surface: Surface, channel: &Channel) -> Surface {
             along[i] += (at - before).norm();
             let speed = outward.hypot(crate::terrain::GRAVITY * elapsed);
             // (Its fall -1: no level water, shaded as it faces - see `water.shader`.)
-            surface.vertices.push(Vert { position: at, uv: Vector2::new(lip.uv.x + along[i], lip.uv.y), flow: Vector2::new(speed, -1.0) });
+            surface.vertices.push(Vert { position: at, uv: Vector2::new(lip.uv.x + along[i], lip.uv.y), flow: Vector2::new(speed, -1.0), crest: 0.0 });
         }
         for i in 0..stride as u32 - 1 {
             let (a, b) = (previous_row + i, previous_row + i + 1);
@@ -716,6 +721,8 @@ fn curtain(surface: &Surface, channel: &Channel, terrain: &Terrain) -> Surface {
             position: p.position,
             uv: Vector2::new(end.uv.x + p.along, end.uv.y + p.across + (west - end.position.x)),
             flow: Vector2::new(p.speed.max(0.05), if p.falling { -1.0 - p.air } else { 0.0 }),
+            // (2 more: a closed body, drawn from outside alone - see `water.shader`.)
+            crest: p.crest + 2.0,
         })
         .collect();
     Surface { vertices, triangles }
@@ -756,7 +763,7 @@ fn ribbon(channel: &Channel, terrain: &Terrain) -> Surface {
             }
             let speed = speed.max(0.05);
             let flow = Vector2::new(speed, channel.slopes[i]);
-            vertices.push(Vert { position: Vector3::new(at.x, y, at.y), uv: Vector2::new(channel.distances[i], across), flow });
+            vertices.push(Vert { position: Vector3::new(at.x, y, at.y), uv: Vector2::new(channel.distances[i], across), flow, crest: 0.0 });
         }
     }
     let triangles = (0..points.len() as u32 - 1)
@@ -833,6 +840,7 @@ fn spill_pools(pools: &crate::terrain::Pools) -> Option<Surface> {
                                 position: Vector3::new(point.x, level + 0.002, point.y),
                                 uv: point,
                                 flow: Vector2::zeros(),
+                                crest: 0.0,
                             });
                             vertices.len() as u32 - 1
                         });
@@ -872,6 +880,7 @@ fn basin(basin: &Basin) -> Surface {
         position: Vector3::new(at.x, basin.level, at.y),
         uv: at - basin.center + basin.radii,
         flow: Vector2::zeros(),
+        crest: 0.0,
     };
     let mut vertices = vec![vertex(basin.center)];
     for i in 0..BASIN_SEGMENTS {

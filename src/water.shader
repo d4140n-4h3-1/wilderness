@@ -132,6 +132,9 @@
                     @location(1) worldPosition: vec3f,
                     // Wilderness: how fast the water runs here (m/s), and how steeply it falls.
                     @location(2) flow: vec2f,
+                    // Wilderness: how much its ripples smooth out, the falls' clear crest
+                    // (plant_life 80a17a9's _WATER_CREST), 0 to 1.
+                    @location(3) crest: f32,
                 };
 
                 @vertex fn vs_main(@location(0) position: vec3f, @location(1) uv: vec2f, @location(2) normal: vec3f) -> VertexOutput {
@@ -141,6 +144,7 @@
                     output.worldPosition = (fyrox_instanceData.worldMatrix * local).xyz;
                     output.flowUv = uv;
                     output.flow = normal.xy;
+                    output.crest = normal.z;
                     return output;
                 }
                "#,
@@ -293,8 +297,19 @@
 
                 // Wilderness: gradient noise, as Blender's, about 0 to 1 round 0.5, in three
                 // octaves - for the falling water's foam and ripples.
+                // (Its lattice cells hashed as integers: `sin` of a cell's place - which grows
+                // with the time the water has fallen - lost its precision and turned to blocks.)
+                fn fallsHash(i: vec2f) -> f32 {
+                    var v = bitcast<u32>(i32(i.x)) * 0x27d4eb2du ^ (bitcast<u32>(i32(i.y)) + 0x165667b1u) * 0x9e3779b1u;
+                    v ^= v >> 15u;
+                    v *= 0x85ebca6bu;
+                    v ^= v >> 13u;
+                    v *= 0xc2b2ae35u;
+                    v ^= v >> 16u;
+                    return f32(v) / 4294967295.0;
+                }
                 fn fallsGradient(i: vec2f) -> vec2f {
-                    let angle = 6.2831853 * fract(sin(dot(i, vec2f(127.1, 311.7))) * 43758.5453);
+                    let angle = 6.2831853 * fallsHash(i);
                     return vec2f(cos(angle), sin(angle));
                 }
                 fn fallsOctave(p: vec2f) -> f32 {
@@ -356,8 +371,19 @@
                     @location(0) uv: vec2f,
                     @location(1) worldPosition: vec3f,
                     @location(2) flow: vec2f,
+                    @location(3) crestMark: f32,
                     @builtin(position) fragCoord: vec4f,
+                    @builtin(front_facing) frontFacing: bool,
                 ) -> @location(0) vec4f {
+                    // Wilderness: 2 more than its crest on a closed body of water (the falls'
+                    // curtain): only its outside drawn, as a solid's - seen through, its
+                    // underside and walls doubled the water at the lip and showed as a tube.
+                    // (Its triangles are wound facing into it: its outside is their back.)
+                    let closedBody = crestMark > 1.5;
+                    if (closedBody && frontFacing) {
+                        discard;
+                    }
+                    let crest = select(crestMark, crestMark - 2.0, closedBody);
                     // Reconstruct the distance from this fragment to the opaque riverbed.
                     let sceneDepth = textureLoad(fyrox_sceneDepth_tex, vec2i(fragCoord.xy), 0);
                     let fragmentDepth = linearDepth(fragCoord.z);
@@ -436,8 +462,11 @@
                     let capillary = (cos(capillaryA) * vec2f(0.031, -0.018)
                         + cos(capillaryB) * vec2f(0.012, 0.030))
                         * capillaryWeight * gust * properties.waveStrength;
-                    let channelNormal = normalize(mix(upward, tangentNormal, 0.72)
-                        + vec3f(-capillary.x, 0.0, -capillary.y));
+                    // Wilderness: the falls' crest smoother, its ripples' bump 56% less at most
+                    // (plant_life 80a17a9), so it mirrors the sky at a grazing look.
+                    let crestRipples = 1.0 - 0.56 * crest;
+                    let channelNormal = normalize(mix(upward, mix(upward, tangentNormal, 0.72)
+                        + vec3f(-capillary.x, 0.0, -capillary.y), crestRipples));
 
                     // How wide a pixel is here, in rain's cells (see below): taken before any pixel
                     // returns, as derivatives must be.
@@ -468,7 +497,7 @@
                         let e = 0.03;
                         let acrossSlope = (fallsNoise(streaks + vec2f(3.0 * e, 0.0)) - h) / e;
                         let downSlope = (fallsNoise(streaks + vec2f(0.0, 0.7 * e)) - h) / e;
-                        normal = normalize(sheetNormal - 0.06 * vec3f(acrossSlope, downSlope, 0.0));
+                        normal = normalize(sheetNormal - 0.06 * crestRipples * vec3f(acrossSlope, downSlope, 0.0));
                     }
                     var commonA = 0.0;
                     var commonB = 0.0;
@@ -557,7 +586,11 @@
                     // Wilderness: under a forest, most of what the water mirrors is trees and banks:
                     // where the trace below misses them, less of the sky.
                     // (The sky's colours already dim with the day.)
-                    var reflectedScene = sky * SKY_SEEN;
+                    // (Not the falls: hanging off the open cliff, their sheet sees the whole sky -
+                    // more of it the further down, starting from the river's own at the lip, so
+                    // the water going over it shades as one with the water before it.)
+                    let skySeen = mix(SKY_SEEN, 1.0, select(0.0, smoothstep(0.0, 0.5, -fall - 1.0), inSheet));
+                    var reflectedScene = sky * skySeen;
                     // Wilderness: the scenery mirrored at every angle, not only grazing ones - the
                     // fresnel term below still decides how much of it shows.
                     let reflectionBudget = clamp(properties.reflectionWeight, 0.0, 1.0)

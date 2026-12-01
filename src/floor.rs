@@ -905,7 +905,8 @@ fn shores(seed: u64, terrain: &Terrain, thicket: &Thicket, obstacles: &mut Obsta
     let index_of = |kind: &str| kinds().position(|k| k.name == kind).expect("a floor kind");
     let (cobble, boulder) = (index_of("Granite cobble"), index_of("Granite boulder"));
     let (fern, melick) = (index_of("Hard fern"), index_of("Wood melick"));
-    let place = |chunks: &mut [Chunk], kind: usize, at: Vector2<f32>, yaw: f32, scale: f32| {
+    // (`sunk`: how far under the ground its place is, more than its kind sinks.)
+    let place_sunk = |chunks: &mut [Chunk], kind: usize, at: Vector2<f32>, yaw: f32, scale: f32, sunk: f32| {
         if at.x.abs() >= extent || at.y.abs() >= extent {
             return;
         }
@@ -913,12 +914,19 @@ fn shores(seed: u64, terrain: &Terrain, thicket: &Thicket, obstacles: &mut Obsta
         let row = (((at.y + extent) / CHUNK) as usize).min(across - 1);
         chunks[row * across + column].placements.push(Placement {
             kind,
-            position: Vector3::new(at.x, terrain.height(at.x, at.y), at.y),
+            position: Vector3::new(at.x, terrain.height(at.x, at.y) - sunk, at.y),
             yaw,
             scale,
             shelter: 1.0 - 0.6 * thicket.at(at.x, at.y),
             cover: None,
         });
+    };
+    let place = |chunks: &mut [Chunk], kind: usize, at: Vector2<f32>, yaw: f32, scale: f32| place_sunk(chunks, kind, at, yaw, scale, 0.0);
+    // How much further to sink a rock of `kind` at `scale` for `share` of it to be under the
+    // ground: Fern River's loose shore rocks sit half in its gravel (plant_life 80a17a9).
+    let embed = |kind: usize, scale: f32, share: f32| {
+        let rock = &ROCKS[kind - PLANTS.len()];
+        (share - rock.sink).max(0.0) * rock.kind.height * scale
     };
     for (c, channel) in terrain.channels.iter().enumerate() {
         let total = *channel.distances.last().expect("a channel has points");
@@ -944,7 +952,9 @@ fn shores(seed: u64, terrain: &Terrain, thicket: &Thicket, obstacles: &mut Obsta
                     let size = random.between(0.25, 0.79).powi(2);
                     let yaw = random.between(0.0, std::f32::consts::TAU);
                     obstacles.add(at, ROCKS[2].kind.radius * size * 0.8);
-                    place(chunks, cobble, at, yaw, size);
+                    // (The prototype's waterworn cobbles along Fern River, half sunk.)
+                    let sunk = if c == 0 { embed(cobble, size, 0.51) } else { 0.0 };
+                    place_sunk(chunks, cobble, at, yaw, size, sunk);
                 }
                 if patch > 0.56 && random.unit() < 0.48 {
                     let at = edge + outward * random.between(0.54, 1.25);
@@ -1058,6 +1068,42 @@ fn shores(seed: u64, terrain: &Terrain, thicket: &Thicket, obstacles: &mut Obsta
                 place(chunks, slab, at, yaw, size);
             }
         }
+    }
+    // Grass in broken patches along Fern River's far shore, on the gravel out of the water, as
+    // plant_life 9ce99e5's: its eight patches along its 78 m, repeated along ours.
+    let bank_grass = index_of("Woodland grass bank");
+    let mut edges = Random(seed ^ 0x4642);
+    for tile in -tiles..=tiles {
+        for center in [-29.0, -17.0, -9.0, 3.5, 9.8, 15.1, 23.2, 29.7] {
+            let center = center + tile as f32 * crate::terrain::PROTOTYPE_WIDTH;
+            for _ in 0..15 {
+                let x = center + edges.between(-2.3, 2.3);
+                let at = Vector2::new(x, crate::terrain::river_south(x) - edges.between(0.65, 2.6));
+                let size = edges.between(0.56, 1.26);
+                if terrain.height(at.x, at.y) < crate::terrain::RIVER_WATER + 0.11 || terrain.wet(at.x, at.y, 0.0) || terrain.on_crossing(at.x, at.y) || obstacles.blocked(at, 0.3 * PLANTS[bank_grass].radius * size) {
+                    continue;
+                }
+                place_sunk(chunks, bank_grass, at, edges.between(0.0, std::f32::consts::TAU), size, 0.033);
+            }
+        }
+    }
+    // Below the falls: grass on the far shore across from them, slabs half sunk in its gravel,
+    // and the boulders standing in the river at the falls' foot (9ce99e5, 80a17a9).
+    for (x, distance, size) in [(10.3, 2.35, 1.01), (10.0, 2.19, 1.24), (11.9, 2.08, 1.06), (12.3, 1.96, 1.22), (11.88, 2.41, 0.91)] {
+        let at = Vector2::new(x, crate::terrain::river_south(x) - distance);
+        if terrain.wet(at.x, at.y, 0.0) {
+            continue;
+        }
+        place_sunk(chunks, bank_grass, at, edges.between(0.0, std::f32::consts::TAU), size, 0.025);
+    }
+    for (x, distance, size) in [(8.0, 1.28, 1.26), (10.1, 1.11, 1.15), (11.1, 0.73, 0.89)] {
+        let at = Vector2::new(x, crate::terrain::river_south(x) - distance);
+        obstacles.add(at, ROCKS[1].kind.radius * size);
+        place_sunk(chunks, slab, at, edges.between(0.0, std::f32::consts::TAU), size, embed(slab, size, 0.33));
+    }
+    for rock in crate::falls::impact_rocks(terrain) {
+        obstacles.add(rock.at, ROCKS[0].kind.radius * rock.scale);
+        place_sunk(chunks, boulder, rock.at, 0.0, rock.scale, rock.sunk);
     }
     // Boulders in the river, about one every RIVER_BOULDER_EVERY meters, in its water.
     let river = &terrain.channels[0];

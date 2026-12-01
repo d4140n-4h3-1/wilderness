@@ -2,7 +2,8 @@
 //! into the river, as plant_life's Fern Falls prototype draws it (e1cae33) - its curtain, a
 //! continuous sheet of water thickening as it falls in a ballistic arc, clear at the lip and
 //! aerated more the further down; the whitewater scattered downstream of where it lands; the
-//! spray rising off it; drops of spray thrown off the lip, bouncing off rock, ground and water -
+//! spray rising off it; drops of spray thrown off the lip, bouncing off rock, ground and water; the
+//! boulders standing in the river at its foot (9ce99e5) -
 //! drawn by `falls.shader`.
 
 use crate::random::Random;
@@ -49,6 +50,51 @@ const SPRAY: usize = 140;
 const SPRAY_OPACITY: f32 = 0.06;
 /// How many drops of spray come off the lip, as the prototype's.
 const SPRAY_DROPS: usize = 156;
+
+/// A boulder standing in the river at the falls' foot (plant_life 9ce99e5's impact boulders): its
+/// place across the ground, its size, and how far its model's place is sunk under the ground
+/// there.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ImpactRock {
+    pub at: Vector2<f32>,
+    pub scale: f32,
+    pub sunk: f32,
+}
+
+impl ImpactRock {
+    /// The top of it.
+    pub fn top(&self, terrain: &Terrain) -> f32 {
+        let rock = crate::floor::ROCKS[0];
+        terrain.height(self.at.x, self.at.y) - self.sunk + (1.0 - rock.sink) * rock.kind.height * self.scale
+    }
+
+    /// Whether `p` is inside it: within its footprint (the boulder's, unturned) and under its top.
+    fn holds(&self, terrain: &Terrain, p: Vector3<f32>) -> bool {
+        let d = Vector2::new((p.x - self.at.x) / (0.45 * self.scale), (p.z - self.at.y) / (0.36 * self.scale));
+        d.norm_squared() < 1.0 && p.y < self.top(terrain)
+    }
+}
+
+/// The boulders framing the aerated water where the falls land, as the prototype's: where it puts
+/// them across from the cliff line, here as far from where our falls land as its are from where
+/// its own land (3.65 m out); each sunk so only its crest, 18 cm of it, breaks the water - larger,
+/// should the river be deeper than it is tall. (The prototype stretches each up to the surface;
+/// ours keep their shape.)
+pub fn impact_rocks(terrain: &Terrain) -> Vec<ImpactRock> {
+    let rock = crate::floor::ROCKS[0];
+    let height = rock.kind.height;
+    [(-4.2, 2.82, 2.15), (1.12, 2.90, 1.95), (3.05, 3.14, 1.1)]
+        .into_iter()
+        .map(|(x, distance, size): (f32, f32, f32)| {
+            let at = Vector2::new(x, terrain::cliff_z(x) - terrain::landing_out() + 3.65 - distance);
+            let ground = terrain.height(at.x, at.y);
+            let crest = terrain::RIVER_WATER + 0.18;
+            let scale = size.max((crest - ground) / height);
+            let place = crest - (1.0 - rock.sink) * height * scale;
+            ImpactRock { at, scale, sunk: (ground - place).max(0.0) }
+        })
+        .collect()
+}
 
 /// The waterfall's three parts, and how long it has been falling.
 #[derive(Default, Debug, PartialEq)]
@@ -148,6 +194,7 @@ fn spray_paths(terrain: &Terrain, top: f32, landing: f32, seed: u64) -> SurfaceD
         })
         .collect();
     let gravity = Vector3::new(0.0, -terrain::GRAVITY, 0.0);
+    let rocks = impact_rocks(terrain);
     // Half a frame of the prototype's 24 a second.
     let dt = 0.5 / 24.0;
     // What the drop at `p` is in, if anything - water or not - and the way out of it.
@@ -156,6 +203,11 @@ fn spray_paths(terrain: &Terrain, top: f32, landing: f32, seed: u64) -> SurfaceD
             if p.z > face && p.z < face + 3.0 {
                 return Some((false, Vector3::new(0.0, 0.0, -1.0)));
             }
+        }
+        // The boulders at its foot (as the prototype bakes its spray against them).
+        if let Some(rock) = rocks.iter().find(|r| r.holds(terrain, p)) {
+            let out = Vector3::new(p.x - rock.at.x, 0.0, p.z - rock.at.y).try_normalize(1e-6).unwrap_or(Vector3::y());
+            return Some((false, (out + Vector3::y() * 0.8).normalize()));
         }
         let ground = terrain.height(p.x, p.z);
         if p.y < ground {
@@ -254,6 +306,10 @@ pub struct CurtainPoint {
     pub air: f32,
     /// Whether it is falling, past the lip.
     pub falling: bool,
+    /// How much its ripples smooth out, 0 to 1: most over the crest, from the last of the level
+    /// water to 40% of the fall, so the clear water there mirrors the sky at a grazing look
+    /// (plant_life 80a17a9's `_WATER_CREST`).
+    pub crest: f32,
 }
 
 /// The curtain, as the prototype's: a broad sheet from the upper river's level water, at `top`,
@@ -348,7 +404,9 @@ pub fn curtain(terrain: &Terrain, top: f32, bottom: f32, landing: f32) -> (Vec<C
                 } else {
                     outward(u, front.x).hypot(terrain::GRAVITY * fall_time * t)
                 };
-                points.push(CurtainPoint { position: at, across: front.x - west, along: along[i], speed, air, falling: r >= 0.0 });
+                let crest = ((1.0 - approaching) * 1.7).clamp(0.0, 1.0) * (1.0 - (t / 0.40).clamp(0.0, 1.0));
+                let crest = crest * crest * (3.0 - 2.0 * crest);
+                points.push(CurtainPoint { position: at, across: front.x - west, along: along[i], speed, air, falling: r >= 0.0, crest });
             }
         }
     }
@@ -401,15 +459,19 @@ fn foam(landing: Vector3<f32>, seed: u64) -> SurfaceData {
         let phase = random.between(0.0, TAU);
         let y = landing.y + 0.002 * (patch % 7) as f32;
         let middle = vertices.len() as u32;
-        vertices.push(vertex(Vector3::new(x, y, z), Vector2::new(0.0, 0.0), Vector3::y()));
-        for k in 0..AROUND {
+        // (Its normal: how far downstream it lies, and its phase, for its coverage.)
+        let own = Vector3::new(downstream, phase, 0.0);
+        vertices.push(vertex(Vector3::new(x, y, z), Vector2::new(0.0, 0.0), own));
+        // Round it, the first point again at the end, so the way round runs 0 to 1 without
+        // wrapping back across a triangle.
+        for k in 0..=AROUND {
             let angle = TAU * k as f32 / AROUND as f32;
             let rim = 1.0 + 0.24 * (3.0 * angle + phase).sin() + 0.16 * (7.0 * angle - phase).sin();
             let at = Vector3::new(x + length * rim * angle.cos(), y, z + width * rim * angle.sin() + 0.16 * rim * angle.cos() * phase.sin());
-            vertices.push(vertex(at, Vector2::new(k as f32 / AROUND as f32, 1.0), Vector3::y()));
+            vertices.push(vertex(at, Vector2::new(k as f32 / AROUND as f32, 1.0), own));
         }
         for k in 0..AROUND as u32 {
-            triangles.push(TriangleDefinition([middle, middle + 1 + k, middle + 1 + (k + 1) % AROUND as u32]));
+            triangles.push(TriangleDefinition([middle, middle + 1 + k, middle + 2 + k]));
         }
     }
     surface(vertices, triangles)

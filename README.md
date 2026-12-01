@@ -13,16 +13,18 @@ you walk.
 ## Features
 
 - **Terrain and water** – Fern Falls: a plateau climbing from the west at a quarter grade to
-  30.5 m, its stratified cliff (ledges, fractures and bluffs; textured as plant_life's weathered
-  stone with soil seams, moss and wet rock by the falls; vines on its upper face, fallen slabs at
-  its foot) with a ledge path along its foot; Fern River, about 15 m wide and 4.2 m deep, its
+  30.5 m, its stratified cliff (ledges, bluffs, and dipping faults that step its beds up and
+  down; textured as plant_life's weathered stone with soil seams feathering into it through
+  mineral dust and stone chips, lichen, moss and wet rock by the falls; vines on its upper face,
+  fallen slabs at its foot) with a ledge path along its foot; Fern River, about 15 m wide and 4.2 m deep, its
   banks tapering into it, water-crowfoot and pondweed under its water, a ford at the plateau's
-  low western end, gravel bars along its far shore; the upper river crossing the plateau, 11.5 m
+  low western end, gravel bars along its far shore with grass in broken patches and loose rocks
+  half sunk in the gravel; the upper river crossing the plateau, 11.5 m
   wide and 6 m deep in a rounded trough between eroded banks, narrowing and shoaling through a
-  quiet lip pool to 1.8 m at the falls' edge, where its own water carries on over the lip and
-  drops 30 m under gravity into Fern River, bowed - not a sheet but a body of water as deep as it
-  is over the lip's rock, which is carved back under it, thinning as gravity stretches it (plant_life's
-  continuous river drop) - spray thrown off the lip bouncing off rock and water; still
+  quiet lip pool to 1.8 m at the falls' edge, where its own water rolls over the lip in a bowed
+  curtain, smooth and clear at the crest (mirroring the sky at a grazing look) and foaming as it
+  falls 30 m into Fern River, boulders standing in the water at its foot; spray thrown off the
+  lip bouncing off rock, boulders and water; still
   pools in the plateau's and the riverbank's hollows, filled to where they would spill. Streams
   that rise at springs and join the river, and ponds; channels and banks carved after
   plant_life's tools.
@@ -83,7 +85,7 @@ Set through environment variables, e.g. `WILDERNESS_SEED=7 WILDERNESS_WEATHER=sn
 
 | Variable | Effect |
 | --- | --- |
-| `WILDERNESS_SEED=<n>` | Grow a different forest round Fern Falls (default 3608) |
+| `WILDERNESS_SEED=<n>` | Grow a different forest round Fern Falls (default 4189) |
 | `WILDERNESS_FULLSCREEN=1` | Fill the screen (windowed by default) |
 | `WILDERNESS_SPAWN=<x>,<z>` | Start at this point, in meters |
 | `WILDERNESS_VIEW=<yaw>,<pitch>` | Start with the view turned so, in degrees |

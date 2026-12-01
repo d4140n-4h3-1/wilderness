@@ -9,7 +9,9 @@
 //    down, as the prototype's "Aerated falling water" (its noise stretched along the fall and
 //    moving with time); its sides feathered.
 // 1. The foam where it lands: its texture coordinates round it (0 to 1) and out from its middle
-//    (0 to 1). Rings of foam spreading out, broken up, as the prototype's impact washes.
+//    (0 to 1); its normal how far downstream it lies (0 to 1) and its phase. Patches of foam
+//    fading out to their rims and downstream, broken up round them, as the prototype's impact
+//    washes (9ce99e5).
 // 2. The spray: each particle a quad round its middle (the position), its corners -1 or 1 across
 //    and up; the normal holds its size, a number of its own and how far it rises. It rises from
 //    the foot of the fall, swells and fades, facing the eye: soft round puffs with wisps in them,
@@ -152,9 +154,16 @@
 
            fragment_shader:
                r#"
+                // A lattice cell's number, hashed as integers (`sin` of a large place loses its
+                // precision, and the noise turns to blocks).
                 fn hash(p: vec2f) -> f32 {
-                    let h = dot(p, vec2f(127.1, 311.7));
-                    return fract(sin(h) * 43758.5453);
+                    var v = bitcast<u32>(i32(p.x)) * 0x27d4eb2du ^ (bitcast<u32>(i32(p.y)) + 0x165667b1u) * 0x9e3779b1u;
+                    v ^= v >> 15u;
+                    v *= 0x85ebca6bu;
+                    v ^= v >> 13u;
+                    v *= 0xc2b2ae35u;
+                    v ^= v >> 16u;
+                    return f32(v) / 4294967295.0;
                 }
 
                 // Value noise, 0 to 1.
@@ -199,14 +208,21 @@
                         return vec4f(colour * light * 1.4, alpha);
                     }
                     if (properties.mode < 1.5) {
-                        // A patch of whitewater: solid in its middle, broken at its ragged edge.
+                        // A patch of whitewater, as plant_life 9ce99e5's coverage: from nothing at
+                        // its rim to most just inside, a little less at its middle; broken up round
+                        // it; thinner the further downstream it has drifted (`sheet`: how far,
+                        // and its phase).
                         let out = uv.y;
-                        let broken = noise(vec2f(uv.x * 9.0, out * 3.0 + t * 0.3));
-                        let alpha = 0.9 * (1.0 - smoothstep(0.55, 1.0, out + 0.35 * (broken - 0.5)));
+                        let edge = select(mix(0.78, 0.92, out / 0.33),
+                                          select(mix(0.92, 0.66, (out - 0.33) / 0.34), mix(0.66, 0.0, (out - 0.67) / 0.33), out > 0.67),
+                                          out > 0.33);
+                        let breakup = 0.67 + 0.32 * sin(uv.x * 14.0 * 0.42 * 6.2831853 + sheet.y);
+                        let alpha = edge * breakup * (1.0 - 0.63 * sheet.x);
                         if (alpha <= 0.002) {
                             discard;
                         }
-                        return vec4f(vec3f(0.72, 0.83, 0.80) * light * 1.5, alpha);
+                        let colour = vec3f(0.69 + 0.21 * breakup, 0.79 + 0.13 * breakup, 0.78 + 0.14 * breakup);
+                        return vec4f(colour * light * 1.5, alpha);
                     }
                     if (properties.mode > 2.5) {
                         // A droplet: round, sunlit.

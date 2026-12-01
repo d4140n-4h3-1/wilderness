@@ -1,8 +1,9 @@
 //! The plateau's cliff: its face from the ledge along its foot up to the plateau's top, as
 //! plant_life's Fern Falls prototype draws it (its "Stratified cliff" surfaces and
-//! `cliff_textures.py`, 32ff63e) - bedding planes dipping and wandering along it, strata standing
-//! out and falling back along them, fine joints; weathered stone with seams of exposed soil,
-//! cracks and bedding lines, as colour, normal and roughness maps projected across it - raised to
+//! `cliff_textures.py`, 32ff63e) - bedding planes dipping and wandering along it, broken and
+//! stepped by dipping faults (9ce99e5), strata standing out and falling back along them, fine
+//! joints; weathered stone with seams of exposed soil feathering into it through mineral dust and
+//! chips of stone (80a17a9), lichen, cracks, fractures and bedding lines, as colour, normal and roughness maps projected across it - raised to
 //! a hundred feet. The ground's own step up to the plateau lies just behind it ([`terrain::CLIFF_BEHIND`]),
 //! out of sight; the face is solid underfoot and to the touch.
 
@@ -51,29 +52,66 @@ const PER_METER: f32 = 4.0;
 /// How long a piece of the face is, in meters: each its own mesh, culled out of view.
 const PIECE: f32 = 54.0;
 
-/// The prototype's `cliff_relief` (e1cae33): hard beds standing out as ledges over the softer
-/// seams under them, which are cut back; steep fractures setting the face back in blocks.
-/// Positive into the cliff. (Its beds repeated every [`SEAM_REPEAT`] meters up ours, each repeat's
-/// ledges running on and off along it at a phase of its own.)
+/// The prototype's larger fractures (9ce99e5): each where it crosses the bed 4 m up, how far it
+/// leans along x for each meter up, and how far it throws the beds beyond it (east) down or up.
+/// Along its 78 m, repeated along ours ([`terrain::PROTOTYPE_WIDTH`]); the last, at the seam
+/// between repeats, is ours: it takes up what the prototype's throw in all (33 cm), so the beds
+/// meet where one repeat runs into the next.
+const FAULTS: [(f32, f32, f32); 10] = [
+    (-23.3, -0.18, 0.34),
+    (-14.1, 0.17, -0.43),
+    (-8.35, -0.15, 0.36),
+    (-4.85, 0.19, -0.26),
+    (4.6, -0.24, 0.47),
+    (8.45, 0.22, -0.38),
+    (13.25, -0.19, 0.39),
+    (19.8, 0.14, -0.51),
+    (28.5, -0.23, 0.35),
+    (38.6, 0.16, -0.33),
+];
+
+/// Each fault near `x` (felt from the repeats either side, so none is cut off at a seam): its
+/// place across from `x` once leant, `elevation` up, `wander` added to its lean; and its throw.
+fn faults_near(x: f32, elevation: f32, wander: f32) -> impl Iterator<Item = (f32, f32)> {
+    let width = terrain::PROTOTYPE_WIDTH;
+    let tile = ((x + width * 0.5) / width).floor() * width;
+    [-width, 0.0, width].into_iter().flat_map(move |shift| {
+        FAULTS.iter().map(move |&(center, slope, throw)| (x - tile - shift - center - slope * (elevation - 4.0) - wander, throw))
+    })
+}
+
+/// The prototype's `cliff_relief` (e1cae33, faulted 9ce99e5): hard beds standing out as ledges
+/// over the softer seams under them, which are cut back; steep fractures setting the face back in
+/// blocks; and along the larger faults, a recess with a shoulder beside it, as deep as the fault
+/// throws. Positive into the cliff. (Its beds repeated every [`SEAM_REPEAT`] meters up ours, each
+/// repeat's ledges running on and off along it at a phase of its own.)
 fn cliff_relief(x: f32, z: f32, phase: f32) -> f32 {
-    let bedding = z - bed_height(x, 0.0);
     let mut ledges = 0.0;
     for repeat in 0..4 {
         for (index, &(elevation, thickness)) in SEAMS.iter().enumerate() {
-            let seam = (bedding - elevation - repeat as f32 * SEAM_REPEAT) / thickness;
+            let elevation = elevation + repeat as f32 * SEAM_REPEAT;
+            let seam = (z - bed_height(x, elevation)) / thickness;
             if seam.abs() > 3.3 {
                 continue;
             }
             let recess = (1.0 - seam.abs() * 0.73).clamp(0.0, 1.0);
             let ledge = (1.0 - (seam - 1.85).abs() * 0.70).clamp(0.0, 1.0);
             let index = (index + SEAMS.len() * repeat) as f32;
-            let continuity = 0.52 + 0.43 * (x * 0.55 + 3.81 * index + 0.58 * (x * 0.93).cos() + phase).sin();
+            let continuity = (0.42 + 0.49 * (x * 0.55 + 3.81 * index + 0.58 * (x * 0.93).cos() + phase).sin()).clamp(0.0, 1.0)
+                * (0.60 + 0.40 * (1.18 * x + index * 0.67).cos().powi(2));
             ledges += continuity * (0.22 * recess - 0.49 * ledge);
         }
     }
     let fault = x + 0.42 * z + 0.28 * (z * 1.1 + x * 0.32).sin();
     let block = (((fault * 1.7 + 0.75 * (x * 0.68).cos() + phase).sin() + 0.1) * 2.7).clamp(0.0, 1.0);
-    ledges + 0.27 * (block - 0.5) + 0.13 * (x * 0.66 + z * 0.59).sin()
+    let fractured: f32 = faults_near(x, z, 0.071 * (z * 1.8).sin())
+        .map(|(distance, throw)| {
+            let recess = (1.0 - distance.abs() / 0.45).clamp(0.0, 1.0);
+            let shoulder = (1.0 - (distance - 0.57).abs() / 0.81).clamp(0.0, 1.0);
+            throw.abs() * (0.74 * recess - 0.54 * shoulder)
+        })
+        .sum();
+    ledges + 0.29 * (block - 0.5) + 0.12 * (x * 0.66 + z * 0.59).sin() + fractured
 }
 
 /// How far out of the cliff line the face stands at `x`, height `z`, from its foot `foot` to its
@@ -99,10 +137,16 @@ fn relief(x: f32, z: f32, foot: f32, top: f32, phase: f32) -> f32 {
     terrain::rim(x) * v + face + ledge + recess
 }
 
-/// The prototype's bedding planes (its `bed_height`): the plane at `elevation`, dipping and
-/// wandering along the cliff, at `x`. Shared by the face's relief and its texture.
+/// The prototype's bedding planes (its `bed_height`, 9ce99e5): the plane at `elevation`, dipping
+/// and wandering along the cliff, at `x`, and stepped up or down across each fault by its throw.
+/// Shared by the face's relief and its texture.
 fn bed_height(x: f32, elevation: f32) -> f32 {
-    elevation + 0.31 * (x * 0.14).sin() + 0.12 * (x * 0.59).sin() + 0.07 * (x * 1.93).sin()
+    let mut dip = 0.24 * (x * 0.14).sin() + 0.095 * (x * 0.59).sin();
+    for (distance, throw) in faults_near(x, elevation, 0.0) {
+        // (Past 3 m either side, the step is whole, or not yet begun, to within 1e-10.)
+        dip += throw * if distance > 3.0 { 1.0 } else if distance < -3.0 { 0.0 } else { 0.5 * (1.0 + (distance / 0.24).tanh()) };
+    }
+    elevation + dip
 }
 
 /// The face's place at `x`, height `z` (from its foot `foot` to its top `top`), in the world.
@@ -121,14 +165,16 @@ pub fn face_z(terrain: &Terrain, x: f32, height: f32) -> Option<f32> {
 /// runs up onto the plateau - it is sunk out of sight under the ground.
 const LEAST_FACE: f32 = 0.5;
 
-/// Puts the cliff's face into `graph`, in pieces drawn with `material`, solid. Returns the
-/// pieces.
-pub fn build(graph: &mut Graph, terrain: &Terrain, material: &MaterialResource) -> Vec<Handle<Node>> {
+/// Puts the cliff's face into `graph`, in pieces drawn with `material`, solid, its top drawn with
+/// the ground's `ground`. Returns the pieces of its face, and of its top (for the loam to cover,
+/// as the ground's squares).
+pub fn build(graph: &mut Graph, terrain: &Terrain, material: &MaterialResource, ground: &MaterialResource) -> (Vec<Handle<Node>>, Vec<Handle<Node>>) {
     let half = terrain::half_size();
     let phase = terrain.fracture_phase;
     let face = |x: f32, z: f32, foot: f32, top: f32| face(x, z, foot, top, phase);
     let pieces = (2.0 * half / PIECE).ceil() as usize;
     let mut meshes = Vec::new();
+    let mut tops = Vec::new();
     for p in 0..pieces {
         let (left, right) = (-half + p as f32 * PIECE, (-half + (p + 1) as f32 * PIECE).min(half));
         let columns = ((right - left) * PER_METER).round() as usize;
@@ -179,14 +225,36 @@ pub fn build(graph: &mut Graph, terrain: &Terrain, material: &MaterialResource) 
             }
         }
         // And its top, capped back to where the plateau's ground steps up behind it, so that
-        // nothing shows between them from above.
-        for (i, &(_, top)) in spans.iter().enumerate() {
-            let x = left + (right - left) * i as f32 / columns as f32;
-            let at = Vector3::new(x, top, terrain::cliff_z(x) + terrain::step(x) + 0.05);
-            let uv = Vector2::new((x + half) / (2.0 * half), 1.0 - (top - TEXTURE_BOTTOM) / TEXTURE_HEIGHT);
-            vertices.push(StaticVertex { position: at, tex_coord: uv, normal: Vector3::y(), tangent: Vector4::new(1.0, 0.0, 0.0, 1.0) });
+        // nothing shows between them from above: ground, drawn as the plateau's is (its loam,
+        // a meter to its tile), running on out to the face's edge.
+        // It runs on back to the first row of the ground's grid wholly up on the plateau, to meet
+        // the ground's own points there: the ground's triangles between that row and the row
+        // before, down on the ledge, slant down under it, facing the cliff - unseen from the
+        // plateau, they left a gap.
+        // Welded to it, as plant_life 2136a99 welds the cliff to the plateau: the face's top row
+        // and the top's first share their places and one normal between the face's and the
+        // ground's, so the light runs on over the edge rather than breaking along it.
+        for i in 0..=columns {
+            let top = &mut vertices[rows * (columns + 1) + i];
+            top.normal = (top.normal + Vector3::y()).try_normalize(1e-6).unwrap_or(Vector3::y());
         }
-        let rows = rows + 1;
+        let mut cap = Vec::with_capacity(3 * (columns + 1));
+        for row in 0..3 {
+            for (i, &(_, top)) in spans.iter().enumerate() {
+                let x = left + (right - left) * i as f32 / columns as f32;
+                let behind = terrain::cliff_z(x) + terrain::step(x) + 0.05;
+                let at = match row {
+                    0 => vertices[rows * (columns + 1) + i].position,
+                    1 => Vector3::new(x, top, behind),
+                    _ => {
+                        let z = -half + ((behind + half) / terrain::SPACING).ceil() * terrain::SPACING;
+                        Vector3::new(x, terrain.height(x, z) + 0.005, z)
+                    }
+                };
+                let normal = if row == 0 { vertices[rows * (columns + 1) + i].normal } else { Vector3::y() };
+                cap.push(StaticVertex { position: at, tex_coord: Vector2::new(at.x, at.z), normal, tangent: Vector4::new(1.0, 0.0, 0.0, 1.0) });
+            }
+        }
         let stride = columns + 1;
         let mut triangles = Vec::with_capacity(columns * rows * 2);
         for j in 0..rows {
@@ -204,13 +272,24 @@ pub fn build(graph: &mut Graph, terrain: &Terrain, material: &MaterialResource) 
             .build(graph)
             .to_base();
         meshes.push(mesh);
+        let s = stride as u32;
+        let triangles = (0..2 * s)
+            .filter(|k| k % s != s - 1)
+            .flat_map(|i| [TriangleDefinition([i, i + s, i + 1]), TriangleDefinition([i + 1, i + s, i + s + 1])])
+            .collect();
+        let data = SurfaceData::new(VertexBuffer::new(cap.len(), cap).expect("a valid vertex layout"), TriangleBuffer::new(triangles));
+        let mesh = MeshBuilder::new(BaseBuilder::new().with_name("Cliff top"))
+            .with_surfaces(vec![SurfaceBuilder::new(SurfaceResource::new_embedded(data)).with_material(ground.clone()).build()])
+            .build(graph)
+            .to_base();
+        tops.push(mesh);
     }
     let mut body = BaseBuilder::new().with_name("Cliff body");
-    for &mesh in &meshes {
+    for &mesh in meshes.iter().chain(&tops) {
         body = body.with_child(ColliderBuilder::new(BaseBuilder::new()).with_shape(ColliderShape::trimesh(vec![GeometrySource(mesh)])).build(graph));
     }
     RigidBodyBuilder::new(body).with_body_type(RigidBodyType::Static).build(graph);
-    meshes
+    (meshes, tops)
 }
 
 /// Where the prototype's vines hang from, along its 78 m of cliff (`cliff_vines.py`, e1cae33): in
@@ -336,10 +415,10 @@ pub fn vines(graph: &mut Graph, terrain: &Terrain, seed: u64) -> Vec<Handle<Node
 
 /// The face's material: the prototype's weathered stone and soil, made here (see
 /// [`texture_maps`]); plain, should its textures not be made.
-pub fn material(seed: u64) -> MaterialResource {
+pub fn material(seed: u64, terrain: &Terrain) -> MaterialResource {
     let mut material = Material::standard();
     let started = std::time::Instant::now();
-    match texture_maps(seed) {
+    match texture_maps(seed, terrain) {
         Ok(maps) => {
             Log::info(format!("The cliff's textures made in {:.2} s", started.elapsed().as_secs_f32()));
             for (name, png) in [("diffuseTexture", maps.0), ("normalTexture", maps.1), ("roughnessTexture", maps.2)] {
@@ -389,10 +468,13 @@ impl Lattice {
 /// planes where the stone is worn back; dark cracks along the joints; faint bedding lines; moss
 /// low on the face and in the seams, and the rock darker and smoother where it stays damp - low
 /// down by the river, and in the falls' spray (plant_life e1cae33). Its noise drawn from `seed`.
-pub fn texture_maps(seed: u64) -> Result<(Vec<u8>, Vec<u8>, Vec<u8>), String> {
+pub fn texture_maps(seed: u64, terrain: &Terrain) -> Result<(Vec<u8>, Vec<u8>, Vec<u8>), String> {
     let half = terrain::half_size();
     let (width_m, height_m) = (2.0 * half, TEXTURE_HEIGHT);
     let (width, height) = ((width_m * TEXELS_PER_METER) as usize, (height_m * TEXELS_PER_METER) as usize);
+    // The cliff's top along it, for the soil under the plateau's ground.
+    let tops: Vec<f32> = (0..width).map(|col| terrain.cliff_top((col as f32 + 0.5) / TEXELS_PER_METER - half)).collect();
+    let tops = &tops;
     // Each noise its own lattice, scaled as the prototype's, in meters.
     let scaled = |seed: u64, sx: f32, sz: f32| (Lattice::new(seed, (width_m * sx) as usize + 3, (height_m * sz) as usize + 3), sx, sz);
     let mottling = scaled(seed ^ 291, 0.58, 1.65);
@@ -401,7 +483,23 @@ pub fn texture_maps(seed: u64) -> Result<(Vec<u8>, Vec<u8>, Vec<u8>), String> {
     let erosion = scaled(seed ^ 294, 0.36, 0.94);
     let joints = scaled(seed ^ 295, 1.9, 0.52);
     let moss_field = scaled(seed ^ 296, 0.68, 1.8);
+    let shoulder_grit = scaled(seed ^ 297, 3.6, 5.3);
+    let mineral = scaled(seed ^ 298, 1.3, 0.38);
+    // (Sampled sheared, as the prototype's: x*.31 + .19*z - wider by the shear.)
+    let rock_field = (Lattice::new(seed ^ 299, ((width_m + 0.19 / 0.31 * height_m) * 0.31) as usize + 3, (height_m * 0.73) as usize + 3), 0.31, 0.73);
     let sample = |(lattice, sx, sz): &(Lattice, f32, f32), gx: f32, gz: f32| lattice.at(gx * sx, gz * sz);
+    // Each column's bedding planes, worked out once: the bed at 0, then each seam in each repeat.
+    let repeats = (height_m / SEAM_REPEAT).ceil() as usize + 1;
+    let per_column = 1 + repeats * SEAMS.len();
+    let beds: Vec<f32> = (0..width)
+        .flat_map(|col| {
+            let x = (col as f32 + 0.5) / TEXELS_PER_METER - half;
+            std::iter::once(bed_height(x, 0.0)).chain(
+                (0..repeats).flat_map(move |repeat| SEAMS.iter().map(move |&(elevation, _)| bed_height(x, elevation + repeat as f32 * SEAM_REPEAT))),
+            )
+        })
+        .collect();
+    let beds = &beds;
     // Each texel's relief (for its normal), colour and roughness, row 0 the top.
     let mut relief = vec![0.0f32; width * height];
     let mut colour = vec![0u8; width * height * 3];
@@ -418,6 +516,7 @@ pub fn texture_maps(seed: u64) -> Result<(Vec<u8>, Vec<u8>, Vec<u8>), String> {
         let chunks = relief.chunks_mut(rows_per * width).zip(colour.chunks_mut(rows_per * width * 3)).zip(rough.chunks_mut(rows_per * width));
         for (chunk, ((relief, colour), rough)) in chunks.enumerate() {
             let (mottling, grit, flecks, erosion, joints, moss_field) = (&mottling, &grit, &flecks, &erosion, &joints, &moss_field);
+            let (shoulder_grit, mineral, rock_field) = (&shoulder_grit, &mineral, &rock_field);
             scope.spawn(move || {
                 for (k, texel) in relief.iter_mut().enumerate() {
                     let (row, col) = (chunk * rows_per + k / width, k % width);
@@ -427,28 +526,76 @@ pub fn texture_maps(seed: u64) -> Result<(Vec<u8>, Vec<u8>, Vec<u8>), String> {
                     let m = sample(mottling, gx, gz);
                     let g = sample(grit, gx, gz);
                     let f = sample(flecks, gx, gz);
-                    let eroded = z + 0.24 * (m - 0.5);
+                    let sg = sample(shoulder_grit, gx, gz);
+                    let eroded = z + 0.24 * (m - 0.5) + 0.076 * (sg - 0.5);
                     let worn = sample(erosion, gx, gz);
-                    let exposed = ((worn - 0.19) / 0.38).clamp(0.0, 1.0);
+                    let exposed = ((worn - 0.25) / 0.44).clamp(0.0, 1.0);
+                    // Soil in the seams, feathering into the stone (80a17a9).
                     let mut soil = 0.0f32;
-                    for repeat in 0..((height_m / SEAM_REPEAT).ceil() as usize + 1) {
-                        for &(elevation, thickness) in &SEAMS {
-                            let seam = (eroded - bed_height(x, elevation + repeat as f32 * SEAM_REPEAT)).abs();
-                            let band = ((thickness * (0.20 + 1.12 * m) - seam) / 0.11).clamp(0.0, 1.0) * exposed;
-                            soil = soil.max(band);
+                    let column = &beds[col * per_column..(col + 1) * per_column];
+                    for repeat in 0..repeats {
+                        for (index, &(_, thickness)) in SEAMS.iter().enumerate() {
+                            let seam = (eroded - column[1 + repeat * SEAMS.len() + index]).abs();
+                            let radius = thickness * (0.28 + 1.02 * m);
+                            let band = ((radius + 0.15 - seam) / 0.30).clamp(0.0, 1.0);
+                            soil = soil.max(band * band * (3.0 - 2.0 * band) * exposed);
                         }
                     }
-                    let stone = blend([0.25, 0.26, 0.25], [0.53, 0.52, 0.47], 0.48 * m + 0.34 * g + 0.18 * f);
-                    let dirt = blend([0.21, 0.13, 0.086], [0.53, 0.37, 0.245], 0.46 * m + 0.34 * g + 0.20 * f);
+                    // Weathered fines at the foot of the wall (the ledge, 1.55 m up), thinning
+                    // away unevenly.
+                    let talus = 1.58 + 0.42 * (2.0 * worn - 1.0) + 0.22 * (2.0 * m - 1.0);
+                    let apron = (-((z - talus) / (0.48 + 0.40 * worn)).powi(2)).exp();
+                    soil = soil.max(apron * (0.24 + 0.47 * worn));
+                    let margin = 4.0 * soil * (1.0 - soil);
+                    let chips = margin * ((sg - 0.58) / 0.35).clamp(0.0, 1.0) * (0.56 + 0.44 * g);
+                    soil *= 1.0 - 0.51 * chips;
+                    let field = sample(rock_field, gx + 0.19 / 0.31 * gz, gz);
+                    let stone = blend([0.23, 0.24, 0.22], [0.55, 0.53, 0.48], 0.48 * field + 0.22 * m + 0.22 * g + 0.08 * f);
+                    let dirt = blend([0.24, 0.163, 0.112], [0.44, 0.35, 0.249], 0.46 * m + 0.34 * g + 0.20 * f);
                     let j = sample(joints, gx + 0.6 * (z * 0.41).sin() / 1.9, gz);
                     let cracks = (1.0 - (j - 0.57).abs() * 28.0).clamp(0.0, 1.0) * (1.0 - soil);
-                    let bedding = 0.5 + 0.5 * ((z - bed_height(x, 0.0)) * 24.0).sin();
-                    let shade = (1.0 - 0.34 * cracks) * (0.95 + 0.05 * bedding);
-                    let c = blend(stone, dirt, soil).map(|v| v * shade);
-                    // Moss, where it is damp low down and in the soil seams.
+                    // The faults, dark, as the face's relief steps along them (9ce99e5).
+                    let fracture = faults_near(x, z, 0.071 * (z * 1.8).sin())
+                        .map(|(distance, _)| (1.0 - distance.abs() / 0.14).clamp(0.0, 1.0))
+                        .fold(0.0f32, f32::max)
+                        * (0.4 + 0.6 * worn);
+                    let bedding = 0.5 + 0.5 * ((z - column[0]) * 24.0).sin();
+                    // Mineral fines tinting the stone beside the seams and the apron.
+                    let dust = blend(dirt, stone, 0.33 + 0.26 * sg);
+                    let weathered = blend(stone, dust, 0.56 * margin);
+                    // Under the plateau's ground, at the cliff's top: its loam, then subsoil with
+                    // stones in it, then the rock weathered and dusted with it, each giving way to
+                    // the next unevenly, so the ground above and the beds below blend (the
+                    // plateau's loam is the forest loam, sRGB 76, 57, 39 on average).
+                    // (The horizons wander a meter up and down along the top, and reach further
+                    // down along the joints.)
+                    let uneven = 1.1 * (worn - 0.5) + 0.5 * (m - 0.5) + 0.12 * (sg - 0.5);
+                    let tongue = (1.0 - (j - 0.57).abs() * 4.5).clamp(0.0, 1.0);
+                    let depth = tops[col] - z - uneven - 0.5 * tongue * tongue;
+                    let smooth = |a: f32, b: f32, t: f32| {
+                        let t = ((t - a) / (b - a)).clamp(0.0, 1.0);
+                        t * t * (3.0 - 2.0 * t)
+                    };
+                    let topsoil = 1.0 - smooth(0.15, 0.85, depth);
+                    // (Patchy as it thins out down the face.)
+                    let subsoil = ((1.0 - smooth(0.4, 2.8, depth)) * (0.75 + 0.6 * m) * 1.15 - 0.08).clamp(0.0, 1.0);
+                    let regolith = 1.0 - smooth(1.0, 4.0, depth);
+                    // Stones of the rock below broken up in the subsoil, fewer in the loam.
+                    let stones = subsoil * ((sg - 0.5) / 0.25).clamp(0.0, 1.0) * (0.5 + 0.5 * g) * (1.0 - 0.6 * topsoil);
+                    let loam = [0.072, 0.041, 0.020].map(|v| v * (0.78 + 0.44 * m) * (0.9 + 0.2 * g));
+                    let under = blend(dirt, loam, 0.45);
+                    let earth = topsoil.max(subsoil * (1.0 - stones));
+                    let weathered = blend(weathered, dust, 0.6 * regolith);
+                    let shade = (1.0 - (0.27 * cracks + 0.24 * fracture) * (1.0 - earth)) * (0.95 + 0.05 * bedding);
+                    let c = blend(weathered, dirt, soil).map(|v| v * shade);
+                    let c = blend(c, under, subsoil * (1.0 - stones));
+                    // Lichen on the bare stone; moss where it is damp low down and in the seams.
+                    let lichen = ((sample(mineral, gx + 0.26 * (z * 1.1).sin() / 1.3, gz) - 0.65) * 2.4).clamp(0.0, 1.0) * (0.43 + 0.57 * g) * (1.0 - soil) * (1.0 - earth);
+                    let c = blend(c, [0.61, 0.58, 0.43], 0.41 * lichen);
                     let damp_base = (-((z - 0.34) / 1.62).powi(2)).exp();
-                    let moss = ((sample(moss_field, gx, gz) - 0.56) * 2.8).clamp(0.0, 1.0) * (0.55 * damp_base + 0.35 * soil);
-                    let c = blend(c, [0.23, 0.31, 0.14], moss);
+                    let moss = ((sample(moss_field, gx, gz) - 0.56) * 2.8).clamp(0.0, 1.0) * (0.55 * damp_base + 0.35 * soil) * (1.0 - topsoil);
+                    let c = blend(c, [0.21, 0.32, 0.13], moss);
+                    let c = blend(c, loam, topsoil * (1.0 - 0.5 * stones));
                     // Wet by the river, and in the falls' spray, more where the stone is worn.
                     let spray = (-((x - terrain::FALL_X + 0.21 * (z * 1.4).sin()) / (2.8 + 0.8 * worn)).powi(2)).exp();
                     let wet = damp_base.max(spray * (0.40 + 0.55 * worn));
@@ -456,8 +603,9 @@ pub fn texture_maps(seed: u64) -> Result<(Vec<u8>, Vec<u8>, Vec<u8>), String> {
                     for (o, v) in colour[k * 3..k * 3 + 3].iter_mut().zip(c) {
                         *o = to_srgb(v * darker);
                     }
-                    *texel = 0.022 * m + 0.010 * g + 0.003 * f - 0.034 * soil - 0.015 * cracks + 0.006 * bedding * (1.0 - soil);
-                    rough[k] = ((0.71 + 0.19 * soil + 0.07 * g - 0.26 * wet + 0.08 * moss).clamp(0.0, 1.0) * 255.0).round() as u8;
+                    *texel = 0.022 * m + 0.010 * g + 0.003 * f - 0.034 * soil.max(earth) - 0.015 * cracks * (1.0 - earth) + 0.012 * stones
+                        + 0.006 * bedding * (1.0 - soil) - 0.029 * fracture + 0.006 * lichen + 0.019 * chips;
+                    rough[k] = ((0.71 + 0.19 * soil.max(earth) + 0.07 * g - 0.26 * wet + 0.08 * moss + 0.038 * margin).clamp(0.0, 1.0) * 255.0).round() as u8;
                 }
             });
         }
@@ -493,7 +641,7 @@ mod tests {
 
     #[test]
     fn the_cliff_texture_covers_the_cliff_in_stone_and_soil() {
-        let (colour, normals, roughness) = texture_maps(crate::game::SEED).expect("made");
+        let (colour, normals, roughness) = texture_maps(crate::game::SEED, &Terrain::new(crate::game::SEED)).expect("made");
         let image = image::load_from_memory(&colour).expect("a png").to_rgb8();
         let half = terrain::half_size();
         assert_eq!(image.width() as f32, 2.0 * half * TEXELS_PER_METER);
@@ -505,6 +653,24 @@ mod tests {
         }
         assert!(soil > 0 && stone > soil, "{soil} soil, {stone} stone");
         assert!(image::load_from_memory(&normals).is_ok() && image::load_from_memory(&roughness).is_ok());
+    }
+
+    #[test]
+    fn the_beds_step_at_the_faults_and_meet_where_the_prototype_repeats() {
+        // What the faults throw in all comes to nothing over a repeat.
+        assert!(FAULTS.iter().map(|f| f.2).sum::<f32>().abs() < 1e-4);
+        for elevation in [0.3, 4.0, 13.2, 29.0] {
+            let mut x = -200.0;
+            while x < 200.0 {
+                let step = (bed_height(x + 0.01, elevation) - bed_height(x, elevation)).abs();
+                assert!(step < 0.015, "the bed at {elevation} m jumps {step} at {x}");
+                x += 0.01;
+            }
+        }
+        // And it steps across a fault: 4.6 m along, 4 m up, the prototype's 47 cm.
+        let across = bed_height(5.6, 4.0) - bed_height(3.6, 4.0);
+        let smooth = 0.24 * ((5.6f32 * 0.14).sin() - (3.6f32 * 0.14).sin()) + 0.095 * ((5.6f32 * 0.59).sin() - (3.6f32 * 0.59).sin());
+        assert!((across - smooth - 0.47).abs() < 0.03, "{across}");
     }
 
     #[test]
