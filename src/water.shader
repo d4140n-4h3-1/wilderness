@@ -511,10 +511,11 @@
                     // nor does it lie on a bed, to show shallows, shore foam or caustics.
                     var sheetNormal = cross(dpdx(worldPosition), dpdy(worldPosition));
                     sheetNormal = sheetNormal * sign(dot(sheetNormal, viewDir)) / max(length(sheetNormal), 0.0000001);
-                    let inSheet = flow.y < -0.5;
-                    let pathLength = select(sceneGap,
-                        min(sceneGap, SHEET_THICKNESS / max(abs(dot(viewDir, sheetNormal)), 0.25)), inSheet);
-                    let bedDepth = select(pathLength * clamp(abs(viewDir.y), 0.12, 1.0), 2.0, inSheet);
+                    let inSheet = flow.y < -0.01;
+                    let sheetWeight = smoothstep(0.02, 1.0, -flow.y);
+                    let sheetPath = min(sceneGap, SHEET_THICKNESS / max(abs(dot(viewDir, sheetNormal)), 0.25));
+                    let pathLength = mix(sceneGap, sheetPath, sheetWeight);
+                    let bedDepth = mix(sceneGap * clamp(abs(viewDir.y), 0.12, 1.0), 2.0, sheetWeight);
                     let contact = smoothstep(0.0, 0.043, pathLength);
 
                     // Wilderness: the waves carried downstream at this stretch's speed, by gravity, in
@@ -662,7 +663,7 @@
                             let gradient = vec3f(slope.x, slope.y, 0.0);
                             bumped = normalize(bumped - (gradient - bumped * dot(bumped, gradient)));
                         }
-                        normal = bumped;
+                        normal = normalize(mix(channelNormal, bumped, sheetWeight));
                     }
                     var commonA = 0.0;
                     var commonB = 0.0;
@@ -746,16 +747,16 @@
                     let sun = properties.sunDirection;
                     let daylight = smoothstep(-0.12, 0.22, sun.y);
                     var highlight = pow(clamp(dot(reflected, sun), 0.0, 1.0), 105.0);
-                    if (fall < -0.5) {
-                        // Wilderness: the falls' highlight as rough as plant_life makes its water
-                        // there - 0.18, smoother by 0.125 as it aerates, rougher by 0.30 under its
-                        // foam - as a Phong lobe of that roughness, as bright in all as the level
-                        // water's.
+                    if (inSheet) {
+                        // Clear moving water has a tighter highlight. Suspended air broadens it,
+                        // most where the foam thickens.
                         let aerated = clamp(-fall - 1.0, 0.0, 1.0);
-                        let roughness = clamp(0.18 - 0.125 * aerated + 0.30 * curtainPattern * aerated, 0.04, 1.0);
+                        let roughness = 0.12 + 0.09 * aerated + 0.14 * curtainPattern * aerated;
                         let a2 = roughness * roughness * roughness * roughness;
                         let lobe = clamp(0.5 / a2 - 0.5, 4.0, 20000.0);
-                        highlight = pow(clamp(dot(reflected, sun), 0.0, 1.0), lobe) * min((lobe + 2.0) / 107.0, 8.0);
+                        let sheetGlint = pow(clamp(dot(reflected, sun), 0.0, 1.0), lobe)
+                            * min((lobe + 2.0) / 107.0, 4.0);
+                        highlight = mix(highlight, sheetGlint, sheetWeight);
                     }
                     highlight *= smoothstep(0.015, 0.16, sun.y)
                                * mix(0.45 + 0.55 * broadWeight, 1.0, junctionWeight);
@@ -865,7 +866,7 @@
                     let refraction = clamp(properties.sceneColorWeight, 0.0, 1.0)
                         * smoothstep(0.02, 0.10, pathLength)
                         * (1.0 - smoothstep(1.6, 3.6, pathLength))
-                        * select(1.0 - smoothstep(28.0, 58.0, eyeDistance), 1.0, inSheet)
+                        * mix(1.0 - smoothstep(28.0, 58.0, eyeDistance), 1.0, sheetWeight)
                         * (1.0 - smoothstep(0.65, 0.95, fresnel));
                     if (refraction > 0.0) {
                         let size = vec2f(textureDimensions(fyrox_sceneColor_tex, 0));
@@ -875,7 +876,7 @@
                         let surfaceClip = fyrox_cameraData.viewProjectionMatrix * vec4f(worldPosition, 1.0);
                         // (Through falling water, on to what is behind it: the sheet bends the
                         // view of it by its ripples.)
-                        let travel = min(select(pathLength, sceneGap, inSheet), 2.4);
+                        let travel = min(mix(pathLength, sceneGap, sheetWeight), 2.4);
                         let targetClip = fyrox_cameraData.viewProjectionMatrix
                             * vec4f(worldPosition + transmitted * travel, 1.0);
                         var sampleUv = screen;
@@ -910,14 +911,16 @@
                         // Wilderness: a bed under water is wet - darker, and a little green
                         // from what grows on its stones - so that even a few centimeters of
                         // clear water show where they lie, as a stream's do.
-                        bed *= select(WET_BED, vec3f(1.0), inSheet);
+                        bed *= mix(WET_BED, vec3f(1.0), sheetWeight);
                         var transmission = exp(-properties.extinction * pathLength);
                         var inScatter = body * (vec3f(1.0) - transmission);
                         if (properties.depthTint > 0.5) {
                             // plant_life's Principled water: 0.62 of the light through, tinted by
                             // its base colour; the rest its colour, scattered.
-                            transmission = 0.62 * tint;
-                            inScatter = body * 0.38;
+                            // A thin clear sheet transmits much more than the deep upper pool.
+                            // Blend smoothly as the surface turns away from the bed.
+                            transmission = mix(0.62 * tint, transmission, sheetWeight);
+                            inScatter = mix(body * 0.38, inScatter, sheetWeight);
                         }
                         let throughWater = (bed * transmission + inScatter) * (1.0 - fresnel);
                         premultiplied = mix(premultiplied, (throughWater + reflection) * contact, refraction);
@@ -930,7 +933,7 @@
                         // whitewater base colour (1daf273), where its transmission (0.62, more
                         // by 0.16 as it aerates) leaves off.
                         let aeration = clamp(-fall - 1.0, 0.0, 1.0);
-                        let whitewater = vec3f(0.16 + 0.82 * aeration, 0.29 + 0.69 * aeration, 0.32 + 0.66 * aeration);
+                        let whitewater = mix(vec3f(0.28, 0.38, 0.40), vec3f(0.91, 0.94, 0.93), aeration);
                         let scattered = (0.38 - 0.16 * aeration) * aeration
                             * mix(0.80, 1.12, streakWeight);
                         premultiplied = mix(premultiplied, whitewater * mix(0.16, 1.0, daylight) * surfaceLight, scattered);

@@ -362,12 +362,10 @@ impl Water {
             if channel.falls && crate::terrain::RIVER_DROP {
                 stream = drop_over_lip(stream, channel);
                 drawn = Some(water_body(&stream, channel, terrain));
+            } else if channel.falls {
+                drawn = Some(stitch_curtain(&stream, channel, terrain));
             }
             drawn.as_ref().unwrap_or(&stream).build(scene, channel.name, &material);
-            if channel.falls && !crate::terrain::RIVER_DROP {
-                // The falls' curtain, in the upper river's own water (plant_life 76a79b1).
-                curtain(&stream, channel, terrain).build(scene, "Waterfall curtain", &material);
-            }
             // (Things stand in its surface, not in its body's underside.)
             ribbons.push(Ribbon::new(&stream, material, STREAM_ROLL));
         }
@@ -775,6 +773,35 @@ fn curtain(surface: &Surface, channel: &Channel, terrain: &Terrain) -> Surface {
     Surface { vertices, triangles }
 }
 
+/// Attach the curtain to the river's actual vertex indices. The curtain's first strip fans
+/// from its finer second row into the river's coarser last row, leaving no T-junctions.
+fn stitch_curtain(river: &Surface, channel: &Channel, terrain: &Terrain) -> Surface {
+    let fall = curtain(river, channel, terrain);
+    let fine = crate::falls::CURTAIN_COLUMNS;
+    let coarse = ribbon_columns(channel) as usize;
+    let mut result = river.clone();
+    let end = result.vertices.len() - coarse - 1;
+    let append_at = result.vertices.len();
+    // The curtain has inward winding. The level water is still two-sided.
+    for face in &mut result.triangles {
+        face.swap(1, 2);
+    }
+    result.vertices.extend_from_slice(&fall.vertices[fine + 1..]);
+    let remap = |i: u32| {
+        let i = i as usize;
+        if i <= fine {
+            (end + (i * coarse + fine / 2) / fine) as u32
+        } else {
+            (append_at + i - fine - 1) as u32
+        }
+    };
+    result.triangles.extend(fall.triangles.into_iter().filter_map(|face| {
+        let [a, b, c] = face.map(remap);
+        (a != b && b != c && c != a).then_some([a, b, c])
+    }));
+    result
+}
+
 /// The ribbon along the whole of `channel`, at its water's height: a row of points across it at
 /// each of its points, from its right edge to its left, each edge at its bank's waterline and on
 /// under the bank. A stream runs as fast across its width: a pair of points. Fern River and the
@@ -1121,6 +1148,16 @@ mod tests {
             let columns = ribbon_columns(channel) as usize;
             let end = &river.vertices[river.vertices.len() - columns - 1..];
             let fall = curtain(&river, channel, &terrain);
+            let stitched = stitch_curtain(&river, channel, &terrain);
+            let end_index = (river.vertices.len() - columns - 1) as u32;
+            for a in end_index..end_index + columns as u32 {
+                let b = a + 1;
+                let occurrences = |from, to| stitched.triangles.iter().filter(|t| {
+                    [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])].contains(&(from, to))
+                }).count();
+                assert_eq!(occurrences(a, b), 1);
+                assert_eq!(occurrences(b, a), 1);
+            }
             let subdivisions = crate::falls::CURTAIN_COLUMNS;
             for (i, at) in fall.vertices[..=subdivisions].iter().enumerate() {
                 let sample = (i * columns) as f32 / subdivisions as f32;
