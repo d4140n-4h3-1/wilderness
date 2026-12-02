@@ -150,6 +150,22 @@ impl Cabin {
             .then(|| self.level - SUNK + RIDGE + SHINGLES - ROOF_PITCH * p.y.abs())
     }
 
+    /// How far the roof reaches from the cabin's middle, along it and across it, in meters.
+    pub fn roof_half(&self) -> Vector2<f32> {
+        ROOF_HALF
+    }
+
+    /// The top of the roof - its shingles' - `along` meters along the cabin from its middle and
+    /// `across` meters across from its ridge (either way), in the world; and the roof's normal
+    /// there, facing up.
+    pub fn roof_top(&self, along: f32, across: f32) -> (Vector3<f32>, Vector3<f32>) {
+        let turn = UnitQuaternion::from_axis_angle(&Vector3::y_axis(), self.yaw);
+        let local = Vector3::new(along, RIDGE + SHINGLES - ROOF_PITCH * across.abs(), across);
+        let position = Vector3::new(self.at.x, self.level - SUNK, self.at.y) + turn * local;
+        let normal = turn * Vector3::new(0.0, 1.0, ROOF_PITCH * across.signum()).normalize();
+        (position, normal)
+    }
+
     /// The roof's place, for the rain and snow's shader: its middle along x and z, its turn, and
     /// the height its ridge line is measured from; and its half-size, pitch and ridge.
     pub fn shelter(&self) -> (Vector4<f32>, Vector4<f32>) {

@@ -264,6 +264,91 @@ fn surface_of(points: &[Point], triangles: &[[u32; 3]], tile: f32, shapes: &[(St
     data
 }
 
+/// How finely the snow on the cabin's roof follows it: about a quarter of a meter between its
+/// points, along the cabin and down the slope.
+const ROOF_CELLS: (usize, usize) = (28, 12);
+
+/// The snow on one slope of the cabin's roof (`side`: which way across from the ridge), as the
+/// floor's: a grid of points over the shingles' tops, each with how ready it is and how deep it
+/// settles, cut and raised with the hours as the floor's squares are. Patchy at first, as the
+/// floor's gentle ground is (the same broad pattern, by x and z), less ready within a few tens of
+/// centimeters of the eaves and rakes, where it blows off first; the whole roof covered by a day's
+/// fall, some 30 cm deep - on a slope of 31 degrees, as on the level - a skirt down to the shingles
+/// along its open edges, so it shows its thickness there and nothing is seen under it.
+fn roof_square(cabin: &crate::cabin::Cabin, side: f32) -> Square {
+    let half = cabin.roof_half();
+    let (along, down) = ROOF_CELLS;
+    let row = along + 1;
+    let mut points = Vec::with_capacity((along + 1) * (down + 1) + 2 * (along + down + 2));
+    let mut triangles: Vec<[u32; 3]> = Vec::new();
+    for j in 0..=down {
+        for i in 0..=along {
+            let u = -half.x + 2.0 * half.x * i as f32 / along as f32;
+            let v = side * half.y * j as f32 / down as f32;
+            let (position, normal) = cabin.roof_top(u, v);
+            let (x, y) = (position.x, position.z);
+            let mut patch = 0.63 + 0.21 * (1.6 * x + 0.6 * y + 0.7 * y.sin()).sin();
+            patch += 0.14 * (2.9 * y - 1.9 * x).sin() + 0.08 * (5.2 * x + 4.4 * y).cos();
+            let texture = (patch * 0.86).clamp(0.0, 1.0);
+            // From the open edges, in meters: the eaves and the rakes (not the ridge).
+            let edge = (half.x - u.abs()).min(half.y - v.abs());
+            let open = 0.35 + 0.65 * crate::random::smoothstep(0.0, 0.4, edge);
+            points.push(Point {
+                position,
+                normal,
+                readiness: (0.06 + 0.90 * texture) * open,
+                thickness: 0.27 + 0.05 * texture,
+                wind: Vec::new(),
+            });
+        }
+    }
+    for j in 0..down as u32 {
+        for i in 0..along as u32 {
+            let a = j * row as u32 + i;
+            let (b, c, d) = (a + 1, a + row as u32, a + row as u32 + 1);
+            triangles.push([a, c, b]);
+            triangles.push([b, c, d]);
+        }
+    }
+    // The skirt: along the eaves (the last row) and both rakes (the first and last columns), a
+    // copy of each edge point that settles no deeper than the shingles, joined to it.
+    let skirt = |edge: Vec<u32>, outward: Vector3<f32>, points: &mut Vec<Point>, triangles: &mut Vec<[u32; 3]>| {
+        let first = points.len() as u32;
+        for &k in &edge {
+            let mut low = points[k as usize].clone();
+            low.thickness = 0.0;
+            low.normal = outward;
+            points.push(low);
+        }
+        for n in 0..edge.len() as u32 - 1 {
+            let (a, b, c, d) = (edge[n as usize], edge[n as usize + 1], first + n, first + n + 1);
+            // Both ways round: seen from outside whichever way it was laid.
+            triangles.extend([[a, c, b], [b, c, d], [a, b, c], [b, d, c]]);
+        }
+    };
+    let turn = |local: Vector3<f32>| {
+        let (origin, _) = cabin.roof_top(0.0, 0.0);
+        let (ahead, _) = cabin.roof_top(1.0, 0.0);
+        let along_axis = (ahead - origin).normalize();
+        let across_axis = along_axis.cross(&Vector3::y());
+        (along_axis * local.x + across_axis * local.z).try_normalize(1e-6).unwrap_or(Vector3::y())
+    };
+    let eaves: Vec<u32> = (0..=along as u32).map(|i| down as u32 * row as u32 + i).collect();
+    skirt(eaves, turn(Vector3::new(0.0, 0.0, side)), &mut points, &mut triangles);
+    for (column, way) in [(0u32, -1.0), (along as u32, 1.0)] {
+        let rake: Vec<u32> = (0..=down as u32).map(|j| j * row as u32 + column).collect();
+        skirt(rake, turn(Vector3::new(way, 0.0, 0.0)), &mut points, &mut triangles);
+    }
+    // The top wound to face up, whichever way the slope's grid ran.
+    for triangle in triangles.iter_mut().take(along * down * 2) {
+        let [a, b, c] = triangle.map(|k| points[k as usize].position);
+        if (b - a).cross(&(c - a)).y < 0.0 {
+            triangle.swap(1, 2);
+        }
+    }
+    Square { points, triangles, node: Handle::NONE, data: None }
+}
+
 /// One square of the floor's snow: its points and triangles, bare, and its mesh now.
 #[derive(Debug)]
 struct Square {
@@ -421,6 +506,11 @@ impl Snow {
             made.sort_by_key(|(s, _)| *s);
             made.into_iter().map(|(_, square)| square).collect()
         });
+        let mut squares = squares;
+        // The cabin's roof, a square of its own for each slope.
+        if let Some(cabin) = &terrain.cabin {
+            squares.extend([-1.0, 1.0].map(|side| roof_square(cabin, side)));
+        }
         let branches: Vec<Branches> = trees.iter().filter_map(|&(path, model)| branches_of(path, model)).collect();
         Log::info(format!(
             "Snow: laid out over the floor in {} squares and on the branches of {} kinds of tree, in {:.2} s",
@@ -732,6 +822,25 @@ fn crystal_maps() -> (Result<Vec<u8>, String>, Result<Vec<u8>, String>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_cabins_roof_is_snowed_on_from_patches_to_all_of_it() {
+        let terrain = Terrain::new(crate::game::SEED);
+        let cabin = terrain.cabin.expect("the default world has its cabin");
+        for side in [-1.0, 1.0] {
+            let square = roof_square(&cabin, side);
+            let (_, none) = cut(&square.points, &square.triangles, 0.0, 0.0, FLOOR_TILE);
+            assert!(none.is_empty(), "snow on the roof before any fell");
+            let (_, early) = cut(&square.points, &square.triangles, 6.0, 0.0, FLOOR_TILE);
+            let (made, all) = cut(&square.points, &square.triangles, FULL_HOURS, 0.0, FLOOR_TILE);
+            assert!(!early.is_empty() && early.len() < all.len(), "the roof's snow starts in patches: {} of {}", early.len(), all.len());
+            assert_eq!(all.len(), square.triangles.len(), "a day's fall covers the whole roof");
+            // Over the middle of the slope it lies about 30 cm deep, over the shingles.
+            let (top, _) = cabin.roof_top(0.0, side * 1.4);
+            let over = made.iter().filter(|p| (p.position.xz() - top.xz()).norm() < 0.2).map(|p| p.position.y - top.y).fold(0.0, f32::max);
+            assert!((0.2..0.4).contains(&over), "{over} m of snow on the roof");
+        }
+    }
 
     #[test]
     fn snow_fills_the_gentle_ground_first_and_covers_the_dry_floor_by_a_day() {
