@@ -512,7 +512,12 @@
                     var sheetNormal = cross(dpdx(worldPosition), dpdy(worldPosition));
                     sheetNormal = sheetNormal * sign(dot(sheetNormal, viewDir)) / max(length(sheetNormal), 0.0000001);
                     let inSheet = flow.y < -0.01;
-                    let sheetWeight = smoothstep(0.02, 1.0, -flow.y);
+                    // The flow flag changes within one mesh row. Use the baked drop distance
+                    // to blend the optical properties across the rollover instead.
+                    let fallMask = smoothstep(0.02, 0.75, -flow.y);
+                    let sheetWeight = fallMask * smoothstep(0.0, 1.65, fallingDepth);
+                    let tilt = 1.0 - abs(sheetNormal.y);
+                    let normalWeight = fallMask * smoothstep(0.0, 0.30, tilt);
                     let sheetPath = min(sceneGap, SHEET_THICKNESS / max(abs(dot(viewDir, sheetNormal)), 0.25));
                     let pathLength = mix(sceneGap, sheetPath, sheetWeight);
                     let bedDepth = mix(sceneGap * clamp(abs(viewDir.y), 0.12, 1.0), 2.0, sheetWeight);
@@ -623,6 +628,7 @@
                     var curtainPattern = 0.0;
                     var streakWeight = 0.5;
                     var curtainFoam = 0.0;
+                    var aeration = 0.0;
                     var holding = 1.0;
                     var normal = channelNormal;
                     if (inSheet) {
@@ -641,20 +647,22 @@
                         // over 0.13 m, as strong as the water at its lip is deep (0.065 to 0.23 over
                         // its first 0.8 m), 56% less at the crest. Then its foam: the height over
                         // 0.023 m, as strong as the foam is.
-                        let aerated = clamp(-fall - 1.0, 0.0, 1.0);
+                        let air = clamp(-fall - 1.0, 0.0, 1.0);
+                        let foamStart = mix(0.16, 0.62, streakWeight);
+                        aeration = air * smoothstep(foamStart, foamStart + 2.1, fallDepth);
                         let e = 0.01;
                         let r0 = fallsNoiseSeen(ripples, ripplesFootprint);
                         let rippleSlope = vec2f(
                             fallsNoiseSeen(ripples + vec2f(3.8 * 0.70 * e, 0.0), ripplesFootprint) - r0,
                             fallsNoiseSeen(ripples + vec2f(0.0, 3.8 * e), ripplesFootprint) - r0) / e;
                         let rippleStrength = 0.23 * crestRipples; // (the lip 1.8 m deep: past the ramp)
-                        curtainFoam = curtainPattern * aerated;
+                        curtainFoam = curtainPattern * aeration;
                         // Convert a small height step to a fall-time step.
                         let phasePerMeter = 7.2 / max(9.81 * fallSeconds, 2.0);
                         let foamSlope = vec2f(
                             fallsNoiseSeen(drifting + vec2f(5.8 * e, 0.0), driftingFootprint) - foamNoise,
                             fallsNoiseSeen(drifting + vec2f(0.0, -phasePerMeter * e), driftingFootprint) - foamNoise) / e;
-                        let foamStrength = curtainPattern * aerated;
+                        let foamStrength = curtainFoam;
                         // Bumped against the sheet: the slopes along x and up, less what lies along
                         // its normal.
                         var bumped = sheetNormal;
@@ -663,7 +671,7 @@
                             let gradient = vec3f(slope.x, slope.y, 0.0);
                             bumped = normalize(bumped - (gradient - bumped * dot(bumped, gradient)));
                         }
-                        normal = normalize(mix(channelNormal, bumped, sheetWeight));
+                        normal = normalize(mix(channelNormal, bumped, normalWeight));
                     }
                     var commonA = 0.0;
                     var commonB = 0.0;
@@ -750,8 +758,7 @@
                     if (inSheet) {
                         // Clear moving water has a tighter highlight. Suspended air broadens it,
                         // most where the foam thickens.
-                        let aerated = clamp(-fall - 1.0, 0.0, 1.0);
-                        let roughness = 0.12 + 0.09 * aerated + 0.14 * curtainPattern * aerated;
+                        let roughness = 0.12 + 0.09 * aeration + 0.14 * curtainFoam;
                         let a2 = roughness * roughness * roughness * roughness;
                         let lobe = clamp(0.5 / a2 - 0.5, 4.0, 20000.0);
                         let sheetGlint = pow(clamp(dot(reflected, sun), 0.0, 1.0), lobe)
@@ -766,7 +773,7 @@
                     // (Not the falls: hanging off the open cliff, their sheet sees the whole sky -
                     // more of it the further down, starting from the river's own at the lip, so
                     // the water going over it shades as one with the water before it.)
-                    let skySeen = mix(SKY_SEEN, 1.0, select(0.0, smoothstep(0.0, 0.5, -fall - 1.0), inSheet));
+                    let skySeen = mix(SKY_SEEN, 1.0, smoothstep(0.0, 0.5, aeration));
                     var reflectedScene = sky * skySeen;
                     // Wilderness: the scenery mirrored at every angle, not only grazing ones - the
                     // fresnel term below still decides how much of it shows.
@@ -928,11 +935,9 @@
                     }
                     premultiplied = mix(premultiplied, vec3f(0.68, 0.76, 0.68) * mix(0.16, 1.0, daylight) * surfaceLight, foam);
                     alpha = mix(alpha, 1.0, foam);
-                    if (fall < -0.5) {
-                        // Wilderness: aerated, it scatters what it does not let through - plant_life's
-                        // whitewater base colour (1daf273), where its transmission (0.62, more
-                        // by 0.16 as it aerates) leaves off.
-                        let aeration = clamp(-fall - 1.0, 0.0, 1.0);
+                    if (aeration > 0.0) {
+                        // Air entrained downstream of the crest scatters light before the foam
+                        // is dense enough to hide the reflected and refracted water.
                         let whitewater = mix(vec3f(0.28, 0.38, 0.40), vec3f(0.91, 0.94, 0.93), aeration);
                         let scattered = (0.38 - 0.16 * aeration) * aeration
                             * mix(0.80, 1.12, streakWeight);
