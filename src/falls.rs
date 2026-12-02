@@ -31,6 +31,7 @@ use fyrox::{
             MeshBuilder, RenderPath,
         },
         node::Node,
+        transform::TransformBuilder,
         Scene,
     },
 };
@@ -124,6 +125,7 @@ pub fn impact_rocks(terrain: &Terrain) -> Vec<ImpactRock> {
 #[derive(Default, Debug, PartialEq)]
 pub struct Falls {
     parts: Vec<(Handle<Node>, MaterialResource)>,
+    bubbles: Handle<Node>,
     time: f32,
 }
 
@@ -146,6 +148,7 @@ impl Falls {
         let landing = Vector3::new(terrain::FALL_X, terrain::RIVER_WATER + 0.026, terrain::cliff_z(terrain::FALL_X) - terrain::landing_out());
         let graph = &mut scene.graph;
         let mut parts = Vec::new();
+        let mut bubbles = Handle::NONE;
         // With the river's own water dropping over the lip, only its spray; else the foam and
         // mist where the curtain lands too. (The water itself, either way, is drawn as the upper
         // river's: see `water.rs`.)
@@ -154,19 +157,33 @@ impl Falls {
             drawn.push(("Waterfall foam", 1.0, foam(landing, seed)));
         }
         drawn.push(("Waterfall fine spray", 4.0, fine_spray(seed, top, landing)));
-        drawn.push(("Waterfall entrained air", 5.0, impact_bubbles(terrain, seed, landing)));
+        let (bubble_mesh, bubble_origin) = impact_bubbles(terrain, seed, landing);
+        drawn.push(("Waterfall entrained air", 5.0, bubble_mesh));
         for (name, mode, data) in drawn {
             let mut material = Material::from_shader(shader.clone());
             material.set_property("mode", mode);
             material.set_property("shape", Vector4::new(terrain::FALL_WIDTH, top - bottom, SPRAY_OPACITY, 0.0));
             material.set_property("lip", Vector4::new(terrain::FALL_X, top, terrain::cliff_z(terrain::FALL_X), terrain::launch_speed()));
             material.set_property("sheet", Vector4::new(spread(top - bottom), bottom, 0.0, 0.0));
+            let is_bubbles = mode == 5.0;
+            let mut base = BaseBuilder::new().with_name(name).with_cast_shadows(false);
+            if is_bubbles {
+                material.set_property("bubbleOrigin", bubble_origin);
+                // The underwater overlay replaces the opaque snapshot. Sort bubbles just
+                // after it, while the shader still projects and depth-tests them in world space.
+                base = base.with_frustum_culling(false).with_visibility(false).with_local_transform(
+                    TransformBuilder::new().with_local_position(Vector3::new(0.0, 0.0, 0.25)).build()
+                );
+            }
             let material = MaterialResource::new_ok(Uuid::new_v4(), ResourceKind::Embedded, material);
-            let node = MeshBuilder::new(BaseBuilder::new().with_name(name).with_cast_shadows(false))
+            let node = MeshBuilder::new(base)
                 .with_surfaces(vec![SurfaceBuilder::new(SurfaceResource::new_embedded(data)).with_material(material.clone()).build()])
                 .with_render_path(RenderPath::Forward)
                 .build(graph)
                 .to_base();
+            if is_bubbles {
+                bubbles = node;
+            }
             parts.push((node, material));
         }
         let _ = bottom;
@@ -195,7 +212,22 @@ impl Falls {
             terrain::landing_out(),
             terrain::launch_speed()
         ));
-        Self { parts, time: 0.0 }
+        Self { parts, bubbles, time: 0.0 }
+    }
+
+    pub fn attach_bubble_overlay(&self, graph: &mut fyrox::scene::graph::Graph, camera: Handle<Node>) {
+        if self.bubbles.is_some() {
+            graph.link_nodes(self.bubbles, camera);
+        }
+    }
+
+    pub fn set_bubbles_visible(&self, graph: &mut fyrox::scene::graph::Graph, eye: Vector3<f32>, submerged: bool) {
+        if self.bubbles.is_some() {
+            let x = terrain::FALL_X;
+            let z = terrain::cliff_z(x) - terrain::landing_out();
+            let near = (eye.x - x).powi(2) + (eye.z - z).powi(2) < 20.0 * 20.0;
+            graph[self.bubbles].set_visibility(submerged && near);
+        }
     }
 
     /// Seconds gone by, which the mist drifts by.
@@ -609,12 +641,14 @@ fn fine_spray(seed: u64, top: f32, landing: Vector3<f32>) -> SurfaceData {
 /// The mist's box, from its least corner `low` to its most `high`: its six faces.
 /// Seed an underwater plume across the impact. Each quad stores its maximum dive and seeds
 /// for its phase, rise rate, and size. The shader animates it with the existing falls clock.
-fn impact_bubbles(terrain: &Terrain, seed: u64, landing: Vector3<f32>) -> SurfaceData {
+fn impact_bubbles(terrain: &Terrain, seed: u64, landing: Vector3<f32>) -> (SurfaceData, Vector3<f32>) {
     const BUBBLES: usize = 384;
     let mut random = Random(seed ^ 0xa1b8_b1e5);
     let mut vertices = Vec::with_capacity(BUBBLES * 4 + 2);
     let mut triangles = Vec::with_capacity(BUBBLES * 2);
     let width = terrain::FALL_WIDTH * (1.0 + spread(terrain::upper_reach(0.0).3 - terrain::RIVER_WATER));
+    let center = Vector3::new(landing.x, terrain::RIVER_WATER, landing.z);
+    let extent = Vector3::new(width * 0.5 + 1.1, 3.55, terrain::curtain_bow(0.5) + 2.2);
     for _ in 0..BUBBLES {
         let u = random.unit();
         let x = landing.x + (u - 0.5) * width;
@@ -631,19 +665,16 @@ fn impact_bubbles(terrain: &Terrain, seed: u64, landing: Vector3<f32>) -> Surfac
         let origin = Vector3::new(x, terrain::RIVER_WATER, z);
         let first = vertices.len() as u32;
         for corner in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
-            vertices.push(vertex(origin, Vector2::new(corner.0, corner.1), parameters));
+            vertices.push(vertex(origin - center, Vector2::new(corner.0, corner.1), parameters));
         }
         triangles.push(TriangleDefinition([first, first + 1, first + 2]));
         triangles.push(TriangleDefinition([first, first + 2, first + 3]));
     }
-    // Include the shader-driven offsets in the mesh bounds used for frustum culling.
-    for corner in [
-        Vector3::new(landing.x - width * 0.5 - 1.1, terrain::RIVER_WATER - 3.55, landing.z - terrain::curtain_bow(0.5) - 2.2),
-        Vector3::new(landing.x + width * 0.5 + 1.1, terrain::RIVER_WATER, landing.z + 0.5),
-    ] {
+    // A symmetric local bound keeps the mesh's sort center at the camera child.
+    for corner in [-extent, extent] {
         vertices.push(vertex(corner, Vector2::zeros(), Vector3::zeros()));
     }
-    surface(vertices, triangles)
+    (surface(vertices, triangles), center)
 }
 
 fn mist_box(low: Vector3<f32>, high: Vector3<f32>) -> SurfaceData {

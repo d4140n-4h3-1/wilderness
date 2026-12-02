@@ -49,6 +49,7 @@
                 // it spreads by its foot, and the river's water.
                 (name: "lip", kind: Vector4(value: (0.0, 30.0, 0.0, 1.0))),
                 (name: "sheet", kind: Vector4(value: (0.0, 0.0, 0.0, 0.0))),
+                (name: "bubbleOrigin", kind: Vector3(value: (0.0, 0.0, 0.0))),
             ]),
             binding: 2
         ),
@@ -119,7 +120,7 @@
                         let depth = normal.x * (dive * (2.0 - dive) - rise * rise);
                         let drift = smoothstep(0.13, 1.0, age);
                         let sway = sin(age * 15.0 + normal.y * 6.2831853) * 0.12 * drift;
-                        let place = position + vec3f(
+                        let place = properties.bubbleOrigin + position + vec3f(
                             (normal.z - 0.5) * 1.38 * drift + sway,
                             -0.055 - depth,
                             -1.65 * drift + sway * 0.45
@@ -129,10 +130,10 @@
                         let view = normalize(eye - place + vec3f(0.00001));
                         let side = normalize(vec3f(view.z, 0.0, -view.x) + vec3f(0.00001, 0.0, 0.0));
                         let up = cross(view, side);
-                        let radius = mix(0.012, 0.052, normal.z * normal.z) * mix(0.82, 1.0, rise);
+                        let radius = mix(0.017, 0.061, normal.z * normal.z) * mix(0.82, 1.0, rise);
                         let corner = place + (side * uv.x + up * uv.y) * radius;
                         output.position = fyrox_cameraData.viewProjectionMatrix * vec4f(corner, 1.0);
-                        output.life = vec2f(fade, depth);
+                        output.life = vec2f(fade, length(eye - place));
                         return output;
                     }
                     if (properties.mode > 3.5) {
@@ -307,10 +308,9 @@
                         // A bright thin rim and an off-center glint leave the center transparent.
                         let rim = smoothstep(0.60, 0.92, r) * (1.0 - smoothstep(0.94, 1.0, r));
                         let glint = 1.0 - smoothstep(0.05, 0.31, length(uv - vec2f(-0.35, 0.46)));
-                        let above = smoothstep(properties.sheet.y, properties.sheet.y + 0.30, fyrox_cameraData.position.y);
-                        let attenuation = exp(-life.y * mix(0.24, 1.15, above));
-                        let alpha = (0.04 + 0.57 * rim + 0.33 * glint) * life.x * attenuation;
-                        return vec4f(vec3f(0.66, 0.84, 0.87) * light * (0.9 + 0.75 * glint), alpha);
+                        let attenuation = exp(-0.14 * life.y);
+                        let alpha = (0.06 + 0.72 * rim + 0.35 * glint) * life.x * attenuation;
+                        return vec4f(vec3f(0.71, 0.91, 0.94) * light * (1.25 + 0.72 * glint), alpha);
                     }
                     if (properties.mode > 2.5) {
                         // A droplet: round, sunlit.

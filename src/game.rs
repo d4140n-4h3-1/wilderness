@@ -389,6 +389,7 @@ impl Wilderness {
         self.terrain = Some(terrain);
         self.player = Player::spawn(&mut scene.graph, spawn);
         self.underwater = crate::underwater::Underwater::build(&mut scene.graph, self.player.camera());
+        self.falls.attach_bubble_overlay(&mut scene.graph, self.player.camera());
         self.flashlight = Flashlight::build(&mut scene.graph, self.player.camera());
         if self.day.is_some() {
             self.sky = Sky::build(&mut scene, self.player.camera());
@@ -973,8 +974,10 @@ impl Plugin for Wilderness {
         // Under the water, if the eye has gone under.
         if let Some(terrain) = &self.terrain {
             let level = terrain.water_at(eye.x, eye.z).map(|(level, _)| level);
+            let submerged = level.is_some_and(|level| eye.y < level);
+            self.falls.set_bubbles_visible(&mut scene.graph, eye, submerged);
             if let Some(weather) = &mut self.weather {
-                weather.set_submerged(&mut scene.graph, level.is_some_and(|level| eye.y < level));
+                weather.set_submerged(&mut scene.graph, submerged);
             }
             let camera = &scene.graph[self.player.camera()];
             let view = [camera.look_vector(), -camera.side_vector(), camera.up_vector()].map(|v| v.try_normalize(f32::EPSILON).unwrap_or_else(Vector3::y));
