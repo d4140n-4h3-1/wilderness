@@ -18,6 +18,7 @@ use fyrox::{
         pool::Handle,
         uuid::Uuid,
     },
+    fyrox_graph::SceneGraph,
     material::{
         shader::{Shader, ShaderResource},
         Material, MaterialResource,
