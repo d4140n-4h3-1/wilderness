@@ -11,7 +11,7 @@ use crate::{
 };
 use fyrox::{
     core::{
-        algebra::{UnitQuaternion, Vector3},
+        algebra::{UnitQuaternion, Vector2, Vector3},
         pool::Handle,
     },
     resource::model::{ModelResource, ModelResourceExtension},
@@ -221,7 +221,7 @@ pub fn lay_out(seed: u64, terrain: &Terrain) -> Vec<Tree> {
         let scale = random.between(SCALE.0, SCALE.1);
         let reach = SPECIES[species].crown * scale;
         let trunk = SPECIES[species].trunk * scale;
-        if terrain.bare(position.x, position.z, trunk + OFF_WATER) {
+        if terrain.bare(position.x, position.z, trunk + OFF_WATER) || by_cabin(terrain, position.xz(), reach) {
             continue;
         }
 
@@ -288,7 +288,6 @@ const CROSSINGS_CLEAR: f32 = 12.0;
 /// above the waterline; none where a stream crosses into the river; each turned and sized its
 /// own way.
 fn waterside(seed: u64, terrain: &Terrain, glades: &Thicket) -> Vec<Tree> {
-    use fyrox::core::algebra::Vector2;
     let mut random = Random(seed ^ 0xa1de_7111_0000_0001);
     let mut trees: Vec<Tree> = Vec::new();
     let crossings: Vec<Vector2<f32>> = terrain.channels[1..].iter().map(|c| *c.points.last().expect("a stream has points")).collect();
@@ -299,6 +298,7 @@ fn waterside(seed: u64, terrain: &Terrain, glades: &Thicket) -> Vec<Tree> {
             && at.y.abs() <= HALF_EXTENT
             && at.norm() >= CLEARING + reach
             && !terrain.bare(at.x, at.y, trunk + 0.3)
+            && !by_cabin(terrain, at, reach)
             && crossings.iter().all(|c| (c - at).norm() >= CROSSINGS_CLEAR)
             && trees.iter().all(|other| {
                 let apart = (reach + SPECIES[other.species].crown * other.scale) * SPACING;
@@ -414,10 +414,55 @@ fn waterside(seed: u64, terrain: &Terrain, glades: &Thicket) -> Vec<Tree> {
     trees
 }
 
+/// Whether a tree with a crown `reach` meters wide would stand too near the cabin at `at`: its
+/// crown over the roof.
+fn by_cabin(terrain: &Terrain, at: Vector2<f32>, reach: f32) -> bool {
+    terrain.cabin.is_some_and(|cabin| cabin.from_footprint(at.x, at.y) < crate::cabin::TREES_OFF + 0.6 * reach)
+}
+
+/// A tree in the scene: its model's copy, at which level of detail (see `lod.rs`), and its sway,
+/// if it sways - only the full model does.
+#[derive(Debug, PartialEq)]
+pub struct Stand {
+    pub root: Handle<Node>,
+    pub level: usize,
+    pub sway: Option<Sway>,
+}
+
+/// Puts a copy of `model` - `tree`'s species' at some level of detail, its surfaces seen from
+/// both sides as `double_sided` says - into the scene where `tree` stands, and with `wind` its
+/// sway, if the model has the wind's targets.
+pub fn set_out(
+    scene: &mut Scene,
+    model: &ModelResource,
+    double_sided: &[bool],
+    tree: &Tree,
+    prepared: &mut Prepared,
+    wind: bool,
+    random: &mut Random,
+) -> (Handle<Node>, Option<Sway>) {
+    let root = model.instantiate(scene);
+    let graph = &mut scene.graph;
+    graph[root]
+        .local_transform_mut()
+        .set_position(tree.position)
+        .set_rotation(UnitQuaternion::from_axis_angle(&Vector3::y_axis(), tree.yaw))
+        .set_scale(Vector3::repeat(tree.scale));
+    prepared.prepare(graph, root, double_sided, wind);
+    let sway = wind
+        .then(|| {
+            let species = &SPECIES[tree.species];
+            mesh_of(graph, root).and_then(|mesh| Sway::new(graph, mesh, tree.position, tree.yaw, species.wind, 1.0, random))
+        })
+        .flatten();
+    (root, sway)
+}
+
 /// Puts the forest into the scene: a copy of its model for every tree, under one node, and a
 /// static body holding a collider for every trunk. `models` are the species' models, in the
 /// order of [`SPECIES`], all loaded, and `double_sided` their surfaces seen from both sides (see
-/// [`crate::models`]). Returns the forest's node and, with `wind`, every tree's sway.
+/// [`crate::models`]). Returns the forest's node and every tree as it stands, each whole, with
+/// `wind` swaying.
 pub fn plant(
     scene: &mut Scene,
     models: &[ModelResource],
@@ -426,26 +471,15 @@ pub fn plant(
     prepared: &mut Prepared,
     wind: bool,
     seed: u64,
-) -> (Handle<Node>, Vec<Sway>) {
+) -> (Handle<Node>, Vec<Stand>) {
     let mut random = Random::for_place(seed, 0x7ee, 0x5);
     let mut planted = Vec::with_capacity(trees.len());
     let mut trunks = Vec::with_capacity(trees.len());
-    let mut sways = Vec::with_capacity(trees.len());
+    let mut stands = Vec::with_capacity(trees.len());
     for tree in trees {
-        let root = models[tree.species].instantiate(scene);
+        let (root, sway) = set_out(scene, &models[tree.species], &double_sided[tree.species], tree, prepared, wind, &mut random);
         let graph = &mut scene.graph;
-        graph[root]
-            .local_transform_mut()
-            .set_position(tree.position)
-            .set_rotation(UnitQuaternion::from_axis_angle(&Vector3::y_axis(), tree.yaw))
-            .set_scale(Vector3::repeat(tree.scale));
-        prepared.prepare(graph, root, &double_sided[tree.species], wind);
-        if wind {
-            let species = &SPECIES[tree.species];
-            sways.extend(mesh_of(graph, root).and_then(|mesh| {
-                Sway::new(graph, mesh, tree.position, tree.yaw, species.wind, 1.0, &mut random)
-            }));
-        }
+        stands.push(Stand { root, level: 0, sway });
         planted.push(root);
 
         let half_height = TRUNK_HEIGHT / 2.0;
@@ -474,7 +508,7 @@ pub fn plant(
     for tree in planted {
         forest = forest.with_child(tree);
     }
-    (PivotBuilder::new(forest).build(graph).to_base(), sways)
+    (PivotBuilder::new(forest).build(graph).to_base(), stands)
 }
 
 #[cfg(test)]

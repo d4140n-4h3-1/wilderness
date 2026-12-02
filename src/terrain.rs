@@ -425,6 +425,8 @@ pub struct Terrain {
     cells: HashMap<(i32, i32), Vec<(u32, u32)>>,
     /// The still water left in the hollows of the plateau and the riverbank (see [`Pools`]).
     pub pools: Pools,
+    /// plant_life's woodland cabin, on its levelled ground (see `cabin.rs`), if it found a place.
+    pub cabin: Option<crate::cabin::Cabin>,
 }
 
 /// The still water filling the hollows of the plateau and of Fern River's banks, each to the
@@ -498,6 +500,7 @@ impl Terrain {
             basins: Vec::new(),
             cells: HashMap::new(),
             pools: Pools::default(),
+            cabin: None,
         };
         let mut shores = Random(seed ^ 0x5e0e_1a3d_2741_0000);
         terrain.bed_phase = shores.between(0.0, std::f32::consts::TAU);
@@ -616,8 +619,18 @@ impl Terrain {
             let name = POND_NAMES[terrain.basins.len() - springs];
             terrain.basins.push(Basin::new(name, center, radii, POND_DEPTH, level, &mut basins));
         }
+        // The cabin, its ground levelled before the hollows are filled.
+        terrain.cabin = crate::cabin::Cabin::site(seed, &terrain, |x, z| terrain.height(x, z));
         terrain.pools = terrain.find_pools();
         terrain
+    }
+
+    /// Whether any water - a channel's, or a basin's - lies within `margin` meters of `x`, `z`,
+    /// measured to the channels' middles, past their cuts.
+    pub fn water_within(&self, x: f32, z: f32, margin: f32) -> bool {
+        let at = Vector2::new(x, z);
+        self.channels.iter().any(|c| c.points.iter().any(|p| (p - at).norm() < c.half_width + margin))
+            || self.basins.iter().any(|b| (at - b.center).norm() < b.reach() + margin)
     }
 
     /// Fills the hollows of the plateau and the riverbank to their spill heights: the tool's
@@ -1030,7 +1043,8 @@ impl Terrain {
         let y = z - FERN_ORIGIN_Z;
         let on_trail = z > cliff && x < -3.0 && (y - trail_center(x)).abs() < 1.9;
         // And the way across the ford, from the far shore up onto the plateau.
-        on_cliff || on_trail || self.on_crossing(x, z) || self.wet(x, z, margin)
+        let by_cabin = self.cabin.is_some_and(|cabin| cabin.clears(x, z, margin));
+        on_cliff || on_trail || by_cabin || self.on_crossing(x, z) || self.wet(x, z, margin)
     }
 
     /// Whether `x`, `z` lies on the way across the ford, kept clear.
@@ -1043,7 +1057,11 @@ impl Terrain {
     pub fn height(&self, x: f32, z: f32) -> f32 {
         let mut ground = self.channelled(x, z);
         self.each_basin(x, z, |basin| ground = basin.carve(x, z, ground));
-        self.bed(x, z, ground)
+        let ground = self.bed(x, z, ground);
+        match &self.cabin {
+            Some(cabin) => cabin.level_ground(x, z, ground),
+            None => ground,
+        }
     }
 
     /// The ground at `x`, `z` with the channels cut into it and their banks shaped.

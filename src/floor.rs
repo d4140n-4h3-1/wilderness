@@ -343,6 +343,12 @@ impl Placement {
     }
 }
 
+/// How tall the tallest of `placements` stands: what a band of a chunk's plants is drawn at the
+/// detail of.
+fn chunk_height(placements: &[Placement]) -> f32 {
+    placements.iter().map(Placement::height).fold(0.0, f32::max)
+}
+
 /// One chunk of the floor: its plants and rocks, by band, and those in the scene.
 #[derive(Debug, Default, PartialEq)]
 struct Chunk {
@@ -356,6 +362,9 @@ struct Chunk {
 #[derive(Debug, PartialEq)]
 struct Spawned {
     root: Handle<Node>,
+    /// The level of detail its plants are drawn at (see `lod.rs`), and the tallest's height.
+    level: usize,
+    height: f32,
     sways: Vec<Sway>,
     /// Each plant or rock: its copy, how tall it stands, where (x and z), and its sway's index,
     /// if it sways; and whether the snow covers it whole, hidden.
@@ -375,6 +384,9 @@ pub struct Floor {
     /// both sides.
     models: Vec<ModelResource>,
     double_sided: Vec<Vec<bool>>,
+    /// Each kind's distance models, from plant_life's first down, with their surfaces seen from
+    /// both sides: none for a kind without (see `lod.rs`).
+    lods: Vec<Vec<(ModelResource, Vec<bool>)>>,
     /// Swaying the plants, with their own randomness.
     wind: bool,
     random: Random,
@@ -393,11 +405,18 @@ impl Floor {
     ) -> Self {
         Self {
             chunks: lay_out(seed, terrain, trees, !crate::grass_grows()),
+            lods: vec![Vec::new(); models.len()],
             models,
             double_sided,
             wind,
             random: Random::for_place(seed, 0xf1, 0x00),
         }
+    }
+
+    /// Gives the kinds their distance models (see [`Self::lods`]), in the order of [`kinds`].
+    pub fn set_lods(&mut self, lods: Vec<Vec<(ModelResource, Vec<bool>)>>) {
+        self.lods = lods;
+        self.lods.resize(self.models.len(), Vec::new());
     }
 
     /// Leaves out the kinds whose models did not load.
@@ -475,8 +494,10 @@ impl Floor {
     }
 
     /// Puts the plants near enough `player` into the scene and takes far ones out (at most a
-    /// few hundred a frame, unless `all`), and sways those in it. Returns the roots of those put
-    /// in.
+    /// few hundred a frame, unless `all`), and sways those in it. Unless `detailed` (Yoctite
+    /// drawing them), a band of a chunk's plants is drawn at the level of detail its tallest
+    /// needs from the player, put in again as that changes. Returns the roots of those put in.
+    #[allow(clippy::too_many_arguments)]
     pub fn update(
         &mut self,
         scene: &mut Scene,
@@ -485,6 +506,7 @@ impl Floor {
         wind: &Wind,
         dt: f32,
         all: bool,
+        detailed: bool,
     ) -> Vec<Handle<Node>> {
         let distance = |chunk: &Chunk| {
             let d = (chunk.middle - player.xz()).abs() - Vector2::repeat(CHUNK / 2.0);
@@ -509,9 +531,40 @@ impl Floor {
                 break;
             }
             budget -= count;
-            let spawned = self.spawn(scene, prepared, index, band);
+            let level = if detailed { 0 } else { crate::lod::level(0, chunk_height(&self.chunks[index].bands[band]), distance(&self.chunks[index])) };
+            let spawned = self.spawn(scene, prepared, index, band, level);
             planted.push(spawned.root);
             self.chunks[index].spawned[band] = Some(spawned);
+        }
+        // Those whose level of detail has changed, put in again at the new one, the nearest
+        // first, while the budget lasts.
+        let mut relevel: Vec<(f32, usize, usize, usize)> = Vec::new();
+        for (index, chunk) in self.chunks.iter().enumerate() {
+            let d = distance(chunk);
+            for (band, group) in chunk.spawned.iter().enumerate() {
+                let Some(group) = group else {
+                    continue;
+                };
+                let level = if detailed { 0 } else { crate::lod::level(group.level, group.height, d) };
+                // A band of rocks alone, say, has nothing else to draw.
+                let has_lods = || chunk.bands[band].iter().any(|p| !self.lods[p.kind].is_empty());
+                if level != group.level && has_lods() {
+                    relevel.push((d, index, band, level));
+                }
+            }
+        }
+        relevel.sort_by(|a, b| a.0.total_cmp(&b.0));
+        for (_, index, band, level) in relevel {
+            let count = self.chunks[index].bands[band].len();
+            if count > budget {
+                break;
+            }
+            budget -= count;
+            let spawned = self.spawn(scene, prepared, index, band, level);
+            planted.push(spawned.root);
+            if let Some(old) = self.chunks[index].spawned[band].replace(spawned) {
+                scene.graph.remove_node(old.root);
+            }
         }
 
         let graph = &mut scene.graph;
@@ -549,14 +602,24 @@ impl Floor {
             .sum()
     }
 
-    fn spawn(&mut self, scene: &mut Scene, prepared: &mut Prepared, index: usize, band: usize) -> Spawned {
+    fn spawn(&mut self, scene: &mut Scene, prepared: &mut Prepared, index: usize, band: usize, level: usize) -> Spawned {
         let chunk = &self.chunks[index];
         let mut roots = Vec::new();
         let mut sways = Vec::new();
         let mut plants = Vec::new();
         for placement in &chunk.bands[band] {
             let kind = placement.kind();
-            let root = self.models[placement.kind].instantiate(scene);
+            // At its level of detail, if its kind has distance models; the nearest it has, if not
+            // that many.
+            let lods = &self.lods[placement.kind];
+            let (model, double_sided) = match level.min(lods.len()) {
+                0 => (&self.models[placement.kind], &self.double_sided[placement.kind]),
+                level => {
+                    let (model, double_sided) = &lods[level - 1];
+                    (model, double_sided)
+                }
+            };
+            let root = model.instantiate(scene);
             let graph = &mut scene.graph;
             let sink = placement.rock().map_or(0.0, |rock| rock.sink * placement.height());
             graph[root]
@@ -564,7 +627,7 @@ impl Floor {
                 .set_position(placement.position - Vector3::new(0.0, sink, 0.0))
                 .set_rotation(UnitQuaternion::from_axis_angle(&Vector3::y_axis(), placement.yaw))
                 .set_scale(Vector3::repeat(placement.scale));
-            prepared.prepare(graph, root, &self.double_sided[placement.kind], self.wind);
+            prepared.prepare(graph, root, double_sided, self.wind);
             let shadow_height = if crate::traced_shadows() { SHADOW_HEIGHT.0 } else { SHADOW_HEIGHT.1 };
             if placement.height() < shadow_height || placement.cover.is_some() {
                 let nodes: Vec<Handle<Node>> = graph.traverse_handle_iter(root).collect();
@@ -599,7 +662,8 @@ impl Floor {
             .to_base();
         let buried = vec![false; plants.len()];
         let still = vec![false; sways.len()];
-        Spawned { root, sways, plants, buried, still, snow_seen: None }
+        let height = chunk_height(&self.chunks[index].bands[band]);
+        Spawned { root, level, height, sways, plants, buried, still, snow_seen: None }
     }
 
     /// Hides the plants and rocks in the scene that the snow covers whole - `depth` how high its

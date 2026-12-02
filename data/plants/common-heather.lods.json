@@ -1,0 +1,19 @@
+{
+  "levels": [
+    {
+      "level": 0,
+      "file": "common-heather.glb",
+      "triangles": 1680
+    },
+    {
+      "level": 1,
+      "file": "common-heather-lod1.glb",
+      "triangles": 1192
+    },
+    {
+      "level": 2,
+      "file": "common-heather-lod2.glb",
+      "triangles": 797
+    }
+  ]
+}

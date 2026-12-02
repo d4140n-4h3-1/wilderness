@@ -1,0 +1,19 @@
+{
+  "levels": [
+    {
+      "level": 0,
+      "file": "common-broom.glb",
+      "triangles": 2528
+    },
+    {
+      "level": 1,
+      "file": "common-broom-lod1.glb",
+      "triangles": 1785
+    },
+    {
+      "level": 2,
+      "file": "common-broom-lod2.glb",
+      "triangles": 1213
+    }
+  ]
+}

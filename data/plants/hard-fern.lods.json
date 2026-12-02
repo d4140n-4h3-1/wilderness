@@ -1,0 +1,19 @@
+{
+  "levels": [
+    {
+      "level": 0,
+      "file": "hard-fern.glb",
+      "triangles": 3264
+    },
+    {
+      "level": 1,
+      "file": "hard-fern-lod1.glb",
+      "triangles": 2307
+    },
+    {
+      "level": 2,
+      "file": "hard-fern-lod2.glb",
+      "triangles": 1513
+    }
+  ]
+}

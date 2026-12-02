@@ -1,0 +1,19 @@
+{
+  "levels": [
+    {
+      "level": 0,
+      "file": "floating-sweet-grass.glb",
+      "triangles": 638
+    },
+    {
+      "level": 1,
+      "file": "floating-sweet-grass-lod1.glb",
+      "triangles": 350
+    },
+    {
+      "level": 2,
+      "file": "floating-sweet-grass-lod2.glb",
+      "triangles": 140
+    }
+  ]
+}

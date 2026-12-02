@@ -1,0 +1,19 @@
+{
+  "levels": [
+    {
+      "level": 0,
+      "file": "silver-fir.glb",
+      "triangles": 10214
+    },
+    {
+      "level": 1,
+      "file": "silver-fir-lod1.glb",
+      "triangles": 7123
+    },
+    {
+      "level": 2,
+      "file": "silver-fir-lod2.glb",
+      "triangles": 4682
+    }
+  ]
+}

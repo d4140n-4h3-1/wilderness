@@ -1,0 +1,19 @@
+{
+  "levels": [
+    {
+      "level": 0,
+      "file": "foxglove.glb",
+      "triangles": 7809
+    },
+    {
+      "level": 1,
+      "file": "foxglove-lod1.glb",
+      "triangles": 4393
+    },
+    {
+      "level": 2,
+      "file": "foxglove-lod2.glb",
+      "triangles": 1883
+    }
+  ]
+}

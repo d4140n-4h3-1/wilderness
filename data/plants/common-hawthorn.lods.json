@@ -1,0 +1,19 @@
+{
+  "levels": [
+    {
+      "level": 0,
+      "file": "common-hawthorn.glb",
+      "triangles": 8361
+    },
+    {
+      "level": 1,
+      "file": "common-hawthorn-lod1.glb",
+      "triangles": 5461
+    },
+    {
+      "level": 2,
+      "file": "common-hawthorn-lod2.glb",
+      "triangles": 3225
+    }
+  ]
+}

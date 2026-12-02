@@ -1,0 +1,19 @@
+{
+  "levels": [
+    {
+      "level": 0,
+      "file": "creeping-bent.glb",
+      "triangles": 1008
+    },
+    {
+      "level": 1,
+      "file": "creeping-bent-lod1.glb",
+      "triangles": 554
+    },
+    {
+      "level": 2,
+      "file": "creeping-bent-lod2.glb",
+      "triangles": 221
+    }
+  ]
+}

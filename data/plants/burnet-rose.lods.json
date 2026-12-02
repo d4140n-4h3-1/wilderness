@@ -1,0 +1,19 @@
+{
+  "levels": [
+    {
+      "level": 0,
+      "file": "burnet-rose.glb",
+      "triangles": 10797
+    },
+    {
+      "level": 1,
+      "file": "burnet-rose-lod1.glb",
+      "triangles": 6566
+    },
+    {
+      "level": 2,
+      "file": "burnet-rose-lod2.glb",
+      "triangles": 3410
+    }
+  ]
+}

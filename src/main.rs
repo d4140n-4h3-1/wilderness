@@ -18,6 +18,7 @@
 //! bare, and WILDERNESS_COVER=0 only the ground cover out of it.
 
 mod bed;
+mod cabin;
 mod cliff;
 mod day;
 mod falls;
@@ -31,6 +32,7 @@ mod grass;
 mod hud;
 mod lantern;
 mod litter;
+mod lod;
 mod models;
 mod player;
 mod random;
@@ -79,8 +81,11 @@ fn main() {
     let effects = graphics_effects(&sun_path);
     // The field the grass grows on, for the game to say where once the land is made.
     let grass = effects.grass_field();
+    // Whether Yoctite draws the scene: if not, the plants far off are swapped for their distance
+    // models (see `lod.rs`).
+    let yoctite = effects.yoctite_drawing();
     executor.add_plugin(effects);
-    executor.add_plugin(game::Wilderness::default().with_grass(grass).with_sun_path(sun_path));
+    executor.add_plugin(game::Wilderness::default().with_grass(grass).with_sun_path(sun_path).with_yoctite_drawing(yoctite));
     executor.run()
 }
 

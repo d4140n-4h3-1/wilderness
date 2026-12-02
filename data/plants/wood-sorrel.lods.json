@@ -1,0 +1,19 @@
+{
+  "levels": [
+    {
+      "level": 0,
+      "file": "wood-sorrel.glb",
+      "triangles": 1821
+    },
+    {
+      "level": 1,
+      "file": "wood-sorrel-lod1.glb",
+      "triangles": 1207
+    },
+    {
+      "level": 2,
+      "file": "wood-sorrel-lod2.glb",
+      "triangles": 743
+    }
+  ]
+}

@@ -1,0 +1,19 @@
+{
+  "levels": [
+    {
+      "level": 0,
+      "file": "english-bluebell.glb",
+      "triangles": 4975
+    },
+    {
+      "level": 1,
+      "file": "english-bluebell-lod1.glb",
+      "triangles": 2893
+    },
+    {
+      "level": 2,
+      "file": "english-bluebell-lod2.glb",
+      "triangles": 1366
+    }
+  ]
+}

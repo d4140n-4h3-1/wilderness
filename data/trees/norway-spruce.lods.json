@@ -1,0 +1,19 @@
+{
+  "levels": [
+    {
+      "level": 0,
+      "file": "norway-spruce.glb",
+      "triangles": 10249
+    },
+    {
+      "level": 1,
+      "file": "norway-spruce-lod1.glb",
+      "triangles": 7135
+    },
+    {
+      "level": 2,
+      "file": "norway-spruce-lod2.glb",
+      "triangles": 4674
+    }
+  ]
+}

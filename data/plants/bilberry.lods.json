@@ -1,0 +1,19 @@
+{
+  "levels": [
+    {
+      "level": 0,
+      "file": "bilberry.glb",
+      "triangles": 7657
+    },
+    {
+      "level": 1,
+      "file": "bilberry-lod1.glb",
+      "triangles": 5287
+    },
+    {
+      "level": 2,
+      "file": "bilberry-lod2.glb",
+      "triangles": 3359
+    }
+  ]
+}

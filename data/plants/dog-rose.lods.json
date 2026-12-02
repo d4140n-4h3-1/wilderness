@@ -1,0 +1,19 @@
+{
+  "levels": [
+    {
+      "level": 0,
+      "file": "dog-rose.glb",
+      "triangles": 8591
+    },
+    {
+      "level": 1,
+      "file": "dog-rose-lod1.glb",
+      "triangles": 5225
+    },
+    {
+      "level": 2,
+      "file": "dog-rose-lod2.glb",
+      "triangles": 2715
+    }
+  ]
+}

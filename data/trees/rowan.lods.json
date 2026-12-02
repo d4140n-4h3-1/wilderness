@@ -1,0 +1,19 @@
+{
+  "levels": [
+    {
+      "level": 0,
+      "file": "rowan.glb",
+      "triangles": 10160
+    },
+    {
+      "level": 1,
+      "file": "rowan-lod1.glb",
+      "triangles": 6674
+    },
+    {
+      "level": 2,
+      "file": "rowan-lod2.glb",
+      "triangles": 4010
+    }
+  ]
+}

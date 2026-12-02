@@ -1,0 +1,19 @@
+{
+  "levels": [
+    {
+      "level": 0,
+      "file": "tufted-hairgrass.glb",
+      "triangles": 1800
+    },
+    {
+      "level": 1,
+      "file": "tufted-hairgrass-lod1.glb",
+      "triangles": 990
+    },
+    {
+      "level": 2,
+      "file": "tufted-hairgrass-lod2.glb",
+      "triangles": 396
+    }
+  ]
+}

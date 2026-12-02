@@ -35,6 +35,9 @@ you walk.
   birch, English oak, rowan, common alder, white willow), alders and willows placed along the
   water; 17+ floor plants, grasses, granite rocks and fallen branches, laid out by habitat and
   streamed in around the player.
+- **The woodland cabin** – plant_life's hewn-log cabin on its fieldstone footing, a short walk
+  from the start in a clearing levelled for it, its door open; walk in past the fireplace, under
+  an oil lantern swinging lit from a tie beam.
 - **Wind** – a wandering, gusting wind field drives each plant's baked morph targets through
   its own damped springs; a wind gauge in the bottom-left corner shows direction and Beaufort
   strength.
@@ -45,7 +48,8 @@ you walk.
 - **Lighting** – the sun's shadows baked for every half hour of the day, with the leaves as they
   are, and ray traced near the player, where plants sway; soft shadows that see through gaps in
   the leaves; **Yoctite** (Nanite-style virtualized geometry) and **Candelite** (Lumen-style
-  global illumination), with automatic fallbacks on hardware that can't run them.
+  global illumination), with automatic fallbacks on hardware that can't run them; where Yoctite
+  isn't drawing, trees and plants far off are swapped for plant_life's distance meshes.
 - **Lights in hand** – a flashlight and a lantern for the night.
 - **Sound** – footsteps on the forest floor and wading in water, spatial running water, and
   wind in the trees.
@@ -85,7 +89,7 @@ Set through environment variables, e.g. `WILDERNESS_SEED=7 WILDERNESS_WEATHER=sn
 
 | Variable | Effect |
 | --- | --- |
-| `WILDERNESS_SEED=<n>` | Grow a different forest round Fern Falls (default 4189) |
+| `WILDERNESS_SEED=<n>` | Grow a different forest round Fern Falls (default 4339) |
 | `WILDERNESS_FULLSCREEN=1` | Fill the screen (windowed by default) |
 | `WILDERNESS_SPAWN=<x>,<z>` | Start at this point, in meters |
 | `WILDERNESS_VIEW=<yaw>,<pitch>` | Start with the view turned so, in degrees |
@@ -126,10 +130,14 @@ Set through environment variables, e.g. `WILDERNESS_SEED=7 WILDERNESS_WEATHER=sn
 | `src/weather.rs`, `src/snow.rs`, `src/precipitation.shader` | Rain, snow and snow cover |
 | `src/player.rs` | First-person capsule walker |
 | `src/flashlight.rs`, `src/lantern.rs` | Lights in hand |
+| `src/cabin.rs` | The woodland cabin, its levelled ground, and the lantern hanging in it |
+| `src/lod.rs` | Plants' levels of detail, for when Yoctite isn't drawing |
 | `src/sound.rs` | Footsteps, water and wind audio |
 | `src/hud.rs` | Wind gauge |
 | `src/models.rs` | Model loading fix-ups (double-sided surfaces, morph textures) |
 | `data/` | Trees, plants, rocks, ground, props and audio |
+| `tools/bake_cabin.py` | Bakes plant_life's cabin and its procedural materials into a GLB (Blender) |
+| `tools/plant_lods.py` | Exports plant_life's distance meshes beside the game's plant models (Blender) |
 
 ## Credits
 

@@ -1,0 +1,19 @@
+{
+  "levels": [
+    {
+      "level": 0,
+      "file": "english-oak.glb",
+      "triangles": 6540
+    },
+    {
+      "level": 1,
+      "file": "english-oak-lod1.glb",
+      "triangles": 4612
+    },
+    {
+      "level": 2,
+      "file": "english-oak-lod2.glb",
+      "triangles": 3081
+    }
+  ]
+}

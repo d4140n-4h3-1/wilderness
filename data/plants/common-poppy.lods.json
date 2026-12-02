@@ -1,0 +1,19 @@
+{
+  "levels": [
+    {
+      "level": 0,
+      "file": "common-poppy.glb",
+      "triangles": 1900
+    },
+    {
+      "level": 1,
+      "file": "common-poppy-lod1.glb",
+      "triangles": 1151
+    },
+    {
+      "level": 2,
+      "file": "common-poppy-lod2.glb",
+      "triangles": 593
+    }
+  ]
+}

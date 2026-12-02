@@ -1,0 +1,19 @@
+{
+  "levels": [
+    {
+      "level": 0,
+      "file": "woodland-grass-bank.glb",
+      "triangles": 6
+    },
+    {
+      "level": 1,
+      "file": "woodland-grass-bank-lod1.glb",
+      "triangles": 4
+    },
+    {
+      "level": 2,
+      "file": "woodland-grass-bank-lod2.glb",
+      "triangles": 2
+    }
+  ]
+}

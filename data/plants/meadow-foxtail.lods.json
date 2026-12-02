@@ -1,0 +1,19 @@
+{
+  "levels": [
+    {
+      "level": 0,
+      "file": "meadow-foxtail.glb",
+      "triangles": 2405
+    },
+    {
+      "level": 1,
+      "file": "meadow-foxtail-lod1.glb",
+      "triangles": 1513
+    },
+    {
+      "level": 2,
+      "file": "meadow-foxtail-lod2.glb",
+      "triangles": 835
+    }
+  ]
+}

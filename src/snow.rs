@@ -501,6 +501,27 @@ impl Snow {
         (point.position.y + depth - terrain.height(x, z)).max(0.0)
     }
 
+    /// Gives the trees under `root`, just put into the scene, their kind's branch snow as it lies
+    /// now: a tree swapped for another level of detail (see `lod.rs`) is as snowed on as the rest.
+    pub fn dress_in(&self, graph: &mut Graph, root: Handle<Node>) {
+        let meshes: Vec<Handle<Node>> = graph.traverse_handle_iter(root).filter(|&h| graph[h].cast::<Mesh>().is_some()).collect();
+        for handle in meshes {
+            let Some(mesh) = graph[handle].cast_mut::<Mesh>() else {
+                continue;
+            };
+            let made = self
+                .branches
+                .iter()
+                .find(|b| mesh.surfaces().iter().any(|s| b.bark.contains(&s.data_ref().key())))
+                .and_then(|kind| kind.made.as_ref());
+            if let Some(made) = made {
+                let mut surfaces = mesh.surfaces().to_vec();
+                surfaces.push(SurfaceBuilder::new(made.clone()).with_material(self.material.clone()).build());
+                mesh.set_surfaces(surfaces);
+            }
+        }
+    }
+
     /// Gives every tree in `graph` its kind's branch snow for the hours, in place of what it had.
     fn dress_branches(&mut self, graph: &mut Graph) {
         let old: FxHashSet<u64> = self.branches.iter().filter_map(|b| b.made.as_ref().map(|m| m.key())).collect();

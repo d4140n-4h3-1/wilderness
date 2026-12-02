@@ -16,7 +16,7 @@ use crate::{
     sky::Sky,
     terrain::Terrain,
     water::Water,
-    wind::{Sway, Wind},
+    wind::Wind,
 };
 use fyrox::{
     core::{
@@ -60,12 +60,13 @@ use fyrox::{graph::SceneGraph, material::MaterialResourceExtension};
 
 /// Which forest grows, unless WILDERNESS_SEED says otherwise: the start in the open, under the sky
 /// to see the rain and snow come down and the snow build up, Fern River and the falls across it to
-/// the north; a stream 11 m off and a pond 24 m, with their bank grasses; six broad-leaved trees
-/// within 30 m to turn with the seasons, and thirteen spruces, pines and firs within 20 m for the
+/// the north; plant_life's woodland cabin 30 m off to the south-east, its door turned toward the
+/// start; a stream 16 m off and a pond 31 m, with their bank grasses; nine broad-leaved trees
+/// within 30 m to turn with the seasons, and eight spruces, pines and firs within 20 m for the
 /// snow to lie on. It also sets the cliff's fractures and texture, its vines, the river's plants
-/// and the falls' spray, as plant_life's Fern Falls seed does. (Seeds 4203, 3608, 4028, 4251 and
-/// 1789 grow forests of their own round the same falls with WILDERNESS_SEED.)
-pub const SEED: u64 = 4189;
+/// and the falls' spray, as plant_life's Fern Falls seed does. (Seeds 4380, 4415, 4616, 4373 and
+/// 4451 grow forests of their own, each with its cabin, round the same falls with WILDERNESS_SEED.)
+pub const SEED: u64 = 4339;
 /// Light from the sky on the side of things the sun is not on.
 const AMBIENT: Color = Color::opaque(128, 136, 146);
 /// The sun: warm, in the afternoon.
@@ -104,6 +105,8 @@ const SUN_PATH_STEP: f32 = 0.5;
 /// Within the first distance from the player, in meters, trees sway fully; past the second, not
 /// at all, between, less and less.
 const TREES_SWAY: (f32, f32) = (60.0, 85.0);
+/// How many trees are swapped for another level of detail in a frame, at most (see `lod.rs`).
+const TREE_SWAPS_PER_FRAME: usize = 24;
 /// What the help line says once the forest has grown.
 const HELP: &str = "WASD walk  ·  Shift run  ·  Space jump  ·  F flashlight  ·  L lantern  ·  R weather  ·  Click to look around  ·  Esc free the mouse";
 
@@ -135,6 +138,24 @@ pub struct Wilderness {
     #[visit(skip)]
     #[reflect(hidden)]
     models: Vec<ModelResource>,
+    /// The trees' and the floor's plants' distance models, from the first down (see `lod.rs`),
+    /// by the same index as `models`: none for a model without.
+    #[visit(skip)]
+    #[reflect(hidden)]
+    lods: Vec<Vec<ModelResource>>,
+    /// Whether Yoctite is drawing the scene: while it is not, the trees and plants are swapped for
+    /// their distance models far off.
+    #[visit(skip)]
+    #[reflect(hidden)]
+    yoctite: Option<fyrox_gfx::Status>,
+    /// plant_life's woodland cabin (see `cabin.rs`), loading until it is built.
+    #[visit(skip)]
+    #[reflect(hidden)]
+    cabin: Option<ModelResource>,
+    /// plant_life's hanging lantern, to hang in the cabin.
+    #[visit(skip)]
+    #[reflect(hidden)]
+    cabin_lantern: Option<ModelResource>,
     planted: bool,
     /// The land, and its ground's squares, bare earth until the loam takes its place.
     #[visit(skip)]
@@ -171,10 +192,27 @@ pub struct Wilderness {
     #[visit(skip)]
     #[reflect(hidden)]
     gauge: WindGauge,
-    /// Every tree, swaying.
+    /// Every tree, swaying, as it stands in the scene, and as laid out; their node; how tall each
+    /// species' model is; their surfaces seen from both sides at each level of detail; and the
+    /// randomness of the sways of trees put in again.
     #[visit(skip)]
     #[reflect(hidden)]
-    trees: Vec<Sway>,
+    trees: Vec<forest::Stand>,
+    #[visit(skip)]
+    #[reflect(hidden)]
+    laid_out: Vec<forest::Tree>,
+    #[visit(skip)]
+    #[reflect(hidden)]
+    forest: Handle<Node>,
+    #[visit(skip)]
+    #[reflect(hidden)]
+    tree_heights: Vec<f32>,
+    #[visit(skip)]
+    #[reflect(hidden)]
+    tree_sides: Vec<Vec<Vec<bool>>>,
+    #[visit(skip)]
+    #[reflect(hidden)]
+    tree_random: crate::random::Random,
     #[visit(skip)]
     #[reflect(hidden)]
     player: Player,
@@ -237,6 +275,12 @@ impl Wilderness {
     /// The game, its grass growing on `grass` (see [`crate::grass`]).
     pub fn with_grass(mut self, grass: fyrox_gfx::GrassField) -> Self {
         self.grass = Some(grass);
+        self
+    }
+
+    /// The game, told by `status` whether Yoctite is drawing the scene.
+    pub fn with_yoctite_drawing(mut self, status: fyrox_gfx::Status) -> Self {
+        self.yoctite = Some(status);
         self
     }
 
@@ -350,6 +394,11 @@ impl Wilderness {
         self.models = model_paths()
             .map(|path| ctx.resource_manager.request::<Model>(path))
             .collect();
+        self.cabin = Some(ctx.resource_manager.request::<Model>(crate::cabin::PATH));
+        self.cabin_lantern = Some(ctx.resource_manager.request::<Model>(crate::cabin::LANTERN));
+        self.lods = lod_paths()
+            .map(|paths| paths.iter().map(|path| ctx.resource_manager.request::<Model>(path.as_str())).collect())
+            .collect();
         // The grass's cards, which the engine's grass waits for as they load.
         if let (Some(grass), true) = (&self.grass, crate::grass_grows()) {
             grass.set_cards(crate::grass::cards(&ctx.resource_manager));
@@ -456,7 +505,7 @@ impl Wilderness {
         if self.planted {
             return true;
         }
-        if self.models.iter().any(|model| model.is_loading()) {
+        if self.models.iter().chain(self.lods.iter().flatten()).chain(&self.cabin).chain(&self.cabin_lantern).any(|model| model.is_loading()) {
             return false;
         }
         let seed = seed();
@@ -474,7 +523,26 @@ impl Wilderness {
         let mut trees = forest::lay_out(seed, terrain);
         trees.retain(|tree| self.models[tree.species].is_ok());
         let scene = &mut ctx.scenes[self.scene];
-        let (_, sways) = forest::plant(
+        match (&terrain.cabin, &self.cabin) {
+            (Some(cabin), Some(model)) if model.is_ok() => {
+                cabin.build(scene, model);
+                match &self.cabin_lantern {
+                    Some(lantern) if lantern.is_ok() => {
+                        cabin.hang_lantern(scene, lantern);
+                    }
+                    _ => Log::err(format!("Could not load {}; the cabin has no lantern", crate::cabin::LANTERN)),
+                }
+                Log::info(format!(
+                    "The woodland cabin stands at ({:.0}, {:.0}), {:.0} m from the start",
+                    cabin.at.x,
+                    cabin.at.y,
+                    cabin.at.norm()
+                ));
+            }
+            (Some(_), _) => Log::err(format!("Could not load {}; the cabin's clearing stands empty", crate::cabin::PATH)),
+            (None, _) => Log::warn("The land has no place for the woodland cabin"),
+        }
+        let (forest_node, stands) = forest::plant(
             scene,
             &self.models[..SPECIES.len()],
             &double_sided[..SPECIES.len()],
@@ -483,7 +551,30 @@ impl Wilderness {
             wind,
             seed,
         );
-        self.trees = sways;
+        self.trees = stands;
+        self.forest = forest_node;
+        self.laid_out = trees.clone();
+        self.tree_heights = self.models[..SPECIES.len()].iter().map(model_height).collect();
+        Log::info(format!("Trees' heights at full size: {:.1?} m", self.tree_heights));
+        // At level 0 the full model's, then each distance model's that loaded, without a gap.
+        self.tree_sides = lod_paths()
+            .zip(&self.lods)
+            .zip(&double_sided)
+            .take(SPECIES.len())
+            .map(|((paths, lods), full)| {
+                std::iter::once(full.clone())
+                    .chain(paths.iter().zip(lods).take_while(|(_, m)| m.is_ok()).map(|(p, _)| models::double_sided(p)))
+                    .collect()
+            })
+            .collect();
+        self.tree_random = crate::random::Random::for_place(seed, 0x7ee, 0x6);
+        for (paths, lods) in lod_paths().zip(&self.lods) {
+            for (path, lod) in paths.iter().zip(lods) {
+                if !lod.is_ok() {
+                    Log::warn(format!("Could not load {path}; the renderer draws that plant whole, far off too"));
+                }
+            }
+        }
 
         // The floor, where its models loaded; one that did not is left bare.
         let floor_models = &self.models[SPECIES.len()..SPECIES.len() + floor::kinds().count()];
@@ -496,6 +587,16 @@ impl Wilderness {
             wind,
         );
         floor.retain_loaded();
+        floor.set_lods(
+            lod_paths()
+                .zip(&self.lods)
+                .skip(SPECIES.len())
+                .map(|(paths, lods)| {
+                    // Only the levels that loaded, from the first down, without a gap.
+                    paths.iter().zip(lods).take_while(|(_, m)| m.is_ok()).map(|(p, m)| (m.clone(), models::double_sided(p))).collect()
+                })
+                .collect(),
+        );
         // WILDERNESS_FLOOR=0 leaves the forest floor bare, to tell what it costs.
         if std::env::var("WILDERNESS_FLOOR").as_deref() == Ok("0") {
             floor.retain(|_| false);
@@ -507,8 +608,9 @@ impl Wilderness {
         let standing = self.water.set_standing(&floor.rock_bounds());
         Log::info(format!("Water: ripples round {standing} rocks standing in it"));
         let wind_now = Wind::new(seed);
+        let detailed = self.yoctite_drawing();
         let player = self.player.feet(&scene.graph);
-        floor.update(scene, &mut self.prepared, player, &wind_now, 0.0, true);
+        floor.update(scene, &mut self.prepared, player, &wind_now, 0.0, true, detailed);
         if let Some(loam) = self.models.last().filter(|m| m.is_ok()) {
             if let (Some(loam), Some(weather)) = (lay_loam(scene, loam, &self.ground), &mut self.weather) {
                 weather.set_loam(loam);
@@ -525,7 +627,8 @@ impl Wilderness {
         self.wind = Some(wind_now);
         // The plants as they look on the day the forest starts: every material at once.
         let started = std::time::Instant::now();
-        let models: Vec<(&str, &ModelResource)> = model_paths().zip(&self.models).collect();
+        let all = every_model(&self.models, &self.lods, usize::MAX);
+        let models: Vec<(&str, &ModelResource)> = all.iter().map(|(path, model)| (path.as_str(), model)).collect();
         let mut seasons = Seasons::new(&models);
         let drawn = seasons.update(&mut ctx.scenes[self.scene].graph, self.day_of_year(), true);
         Log::info(format!(
@@ -542,6 +645,12 @@ impl Wilderness {
         self.planted = true;
         self.set_status(ctx, HELP);
         true
+    }
+
+    /// Whether Yoctite is drawing the scene, every mesh at the detail it needs: if not, the
+    /// trees and plants are swapped for their distance models far off (see `lod.rs`).
+    fn yoctite_drawing(&self) -> bool {
+        self.yoctite.as_ref().is_none_or(fyrox_gfx::Status::is_on)
     }
 
     /// The date: the calendar's, or with the clock stopped, the date the forest starts on.
@@ -581,6 +690,54 @@ fn model_paths() -> impl Iterator<Item = &'static str> {
         .map(|s| s.path)
         .chain(floor::kinds().map(|k| k.path))
         .chain(std::iter::once(LOAM))
+}
+
+/// The distance models' files of each of [`model_paths`] but the loam's, from the first down:
+/// those plant_life's `plant_lods.py` made (see `lod.rs`). None for a model without.
+fn lod_paths() -> impl Iterator<Item = Vec<String>> {
+    model_paths().take(SPECIES.len() + floor::kinds().count()).map(|path| {
+        (1..crate::lod::LEVELS)
+            .map(|level| crate::lod::path_at(path, level))
+            .take_while(|lod| std::path::Path::new(lod).exists())
+            .collect()
+    })
+}
+
+/// The first `count` of `models` (as [`model_paths`]) with their files, then their distance
+/// models (`lods`, as [`lod_paths`]) with theirs.
+fn every_model(models: &[ModelResource], lods: &[Vec<ModelResource>], count: usize) -> Vec<(String, ModelResource)> {
+    model_paths()
+        .map(String::from)
+        .zip(models.iter().cloned())
+        .take(count)
+        .chain(lod_paths().zip(lods).take(count).flat_map(|(paths, lods)| paths.into_iter().zip(lods.iter().cloned())))
+        .collect()
+}
+
+/// How tall a model stands, in meters: from its lowest vertex to its highest. (Read from the
+/// vertices: a mesh's bounds in a model's own scene are not worked out until it is in a scene.)
+fn model_height(model: &ModelResource) -> f32 {
+    use fyrox::scene::mesh::buffer::{VertexAttributeUsage, VertexReadTrait};
+    if !model.is_ok() {
+        return 0.0;
+    }
+    let model = model.data_ref();
+    let graph = &model.get_scene().graph;
+    let (low, high) = graph
+        .linear_iter()
+        .filter_map(|node| node.cast::<Mesh>())
+        .flat_map(|mesh| mesh.surfaces().iter())
+        .flat_map(|surface| {
+            let data = surface.data();
+            let data = data.data_ref();
+            data.vertex_buffer
+                .iter()
+                .filter_map(|v| v.read_3_f32(VertexAttributeUsage::Position).ok())
+                .map(|p| p.y)
+                .collect::<Vec<_>>()
+        })
+        .fold((f32::MAX, f32::MIN), |(low, high), y| (low.min(y), high.max(y)));
+    (high - low).max(0.0)
 }
 
 /// Whether the plants sway: unless WILDERNESS_WIND=0.
@@ -779,7 +936,8 @@ impl Plugin for Wilderness {
         // it snows.
         if let (Some(weather), Some(terrain)) = (&mut self.weather, &self.terrain) {
             if !weather.has_snow() && weather.kind() == crate::weather::Kind::Snow {
-                let trees: Vec<(&str, &ModelResource)> = model_paths().zip(&self.models).take(SPECIES.len()).collect();
+                let all = every_model(&self.models, &self.lods, SPECIES.len());
+                let trees: Vec<(&str, &ModelResource)> = all.iter().map(|(path, model)| (path.as_str(), model)).collect();
                 weather.set_snow(&mut scene.graph, crate::snow::Snow::lay_out(terrain, &trees));
             }
             let hours = self.day.as_ref().map(|day| {
@@ -820,6 +978,7 @@ impl Plugin for Wilderness {
             lantern.update(scene, self.player.camera(), self.player.yaw_pitch(), ctx.dt);
         }
         let started = std::time::Instant::now();
+        let detailed = self.yoctite_drawing();
         if let Some(wind) = &mut self.wind {
             wind.update(ctx.dt);
             // The grass, bent by the wind where the player stands: its gusts run over the field
@@ -832,14 +991,47 @@ impl Plugin for Wilderness {
             // Far off, a tree's sway is too small to see: faded out, and then left still, which
             // costs nothing to draw.
             let player = self.player.feet(&scene.graph).xz();
-            for tree in &mut self.trees {
+            // Without Yoctite, each tree at the level of detail it needs from the player: a few
+            // swapped a frame at most.
+            let mut swaps = 0;
+            for (index, stand) in self.trees.iter_mut().enumerate() {
+                let tree = &self.laid_out[index];
+                let distance = (tree.position.xz() - player).norm();
+                let lods = &self.lods[tree.species];
+                let usable = self.tree_sides[tree.species].len() - 1;
+                let level = if detailed {
+                    0
+                } else {
+                    crate::lod::level(stand.level, self.tree_heights[tree.species] * tree.scale, distance).min(usable)
+                };
+                if level == stand.level || swaps >= TREE_SWAPS_PER_FRAME {
+                    continue;
+                }
+                swaps += 1;
+                let model = match level {
+                    0 => &self.models[tree.species],
+                    level => &lods[level - 1],
+                };
+                let sides = &self.tree_sides[tree.species][level];
+                let (root, sway) = forest::set_out(scene, model, sides, tree, &mut self.prepared, wind_blows(), &mut self.tree_random);
+                scene.graph.remove_node(stand.root);
+                scene.graph.link_nodes(root, self.forest);
+                if let Some(seasons) = &self.seasons {
+                    seasons.despawn_in(&mut scene.graph, root);
+                }
+                if let Some(weather) = &self.weather {
+                    weather.dress_in(&mut scene.graph, root);
+                }
+                *stand = forest::Stand { root, level, sway };
+            }
+            for tree in self.trees.iter_mut().filter_map(|stand| stand.sway.as_mut()) {
                 let distance = (tree.at() - player).norm();
                 let shown = 1.0 - crate::random::smoothstep(TREES_SWAY.0, TREES_SWAY.1, distance);
                 tree.update(wind, ctx.dt, &mut scene.graph, shown, crate::wind::detail_at(distance), crate::wind::every_at(distance));
             }
             if let Some(floor) = &mut self.floor {
                 let player = self.player.feet(&scene.graph);
-                let planted = floor.update(scene, &mut self.prepared, player, wind, ctx.dt, false);
+                let planted = floor.update(scene, &mut self.prepared, player, wind, ctx.dt, false, detailed);
                 // Flowers out of season are not planted with them.
                 if let Some(seasons) = &self.seasons {
                     for root in planted {
@@ -851,7 +1043,7 @@ impl Plugin for Wilderness {
         if let Some(wind) = &self.wind {
             let at = self.player.feet(&scene.graph);
             let (look, side) = self.player.view_axes(&scene.graph);
-            let blowing = !self.trees.is_empty();
+            let blowing = self.trees.iter().any(|stand| stand.sway.is_some());
             self.gauge.update(ctx.user_interfaces.first_mut(), wind, blowing, at, look, side, ctx.dt);
         }
         let scene = &mut ctx.scenes[self.scene];
@@ -860,9 +1052,11 @@ impl Plugin for Wilderness {
             && (ctx.elapsed_time - ctx.dt).floor() != ctx.elapsed_time.floor()
         {
             Log::info(format!(
-                "Player at {:?}; {} of the floor's plants and rocks in the scene; wind and floor {:.2} ms{}",
+                "Player at {:?}; {} of the floor's plants and rocks in the scene; trees whole, and at plant_life's \
+                 distance meshes: {:?}; wind and floor {:.2} ms{}",
                 self.player.feet(graph),
                 self.floor.as_ref().map_or(0, Floor::spawned),
+                (0..crate::lod::LEVELS).map(|level| self.trees.iter().filter(|t| t.level == level).count()).collect::<Vec<_>>(),
                 started.elapsed().as_secs_f32() * 1000.0,
                 self.day.as_ref().map_or(String::new(), |day| format!(
                     "; {} sun {:.1}°",

@@ -1,0 +1,19 @@
+{
+  "levels": [
+    {
+      "level": 0,
+      "file": "sheep-fescue.glb",
+      "triangles": 938
+    },
+    {
+      "level": 1,
+      "file": "sheep-fescue-lod1.glb",
+      "triangles": 515
+    },
+    {
+      "level": 2,
+      "file": "sheep-fescue-lod2.glb",
+      "triangles": 206
+    }
+  ]
+}

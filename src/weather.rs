@@ -317,6 +317,13 @@ impl Weather {
         }
     }
 
+    /// Gives the trees under `root`, just put into the scene, the snow on their branches.
+    pub fn dress_in(&self, graph: &mut Graph, root: Handle<Node>) {
+        if let Some(snow) = &self.snow {
+            snow.dress_in(graph, root);
+        }
+    }
+
     /// The snow, once laid out.
     pub fn snow(&self) -> Option<&Snow> {
         self.snow.as_ref()

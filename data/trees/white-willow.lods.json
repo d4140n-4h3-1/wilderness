@@ -1,0 +1,19 @@
+{
+  "levels": [
+    {
+      "level": 0,
+      "file": "white-willow.glb",
+      "triangles": 5660
+    },
+    {
+      "level": 1,
+      "file": "white-willow-lod1.glb",
+      "triangles": 3990
+    },
+    {
+      "level": 2,
+      "file": "white-willow-lod2.glb",
+      "triangles": 2666
+    }
+  ]
+}

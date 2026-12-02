@@ -1,0 +1,19 @@
+{
+  "levels": [
+    {
+      "level": 0,
+      "file": "european-larch.glb",
+      "triangles": 7756
+    },
+    {
+      "level": 1,
+      "file": "european-larch-lod1.glb",
+      "triangles": 5360
+    },
+    {
+      "level": 2,
+      "file": "european-larch-lod2.glb",
+      "triangles": 3474
+    }
+  ]
+}

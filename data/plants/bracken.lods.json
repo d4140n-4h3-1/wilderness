@@ -1,0 +1,19 @@
+{
+  "levels": [
+    {
+      "level": 0,
+      "file": "bracken.glb",
+      "triangles": 1024
+    },
+    {
+      "level": 1,
+      "file": "bracken-lod1.glb",
+      "triangles": 730
+    },
+    {
+      "level": 2,
+      "file": "bracken-lod2.glb",
+      "triangles": 483
+    }
+  ]
+}

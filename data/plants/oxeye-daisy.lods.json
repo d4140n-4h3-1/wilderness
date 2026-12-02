@@ -1,0 +1,19 @@
+{
+  "levels": [
+    {
+      "level": 0,
+      "file": "oxeye-daisy.glb",
+      "triangles": 3454
+    },
+    {
+      "level": 1,
+      "file": "oxeye-daisy-lod1.glb",
+      "triangles": 2023
+    },
+    {
+      "level": 2,
+      "file": "oxeye-daisy-lod2.glb",
+      "triangles": 970
+    }
+  ]
+}

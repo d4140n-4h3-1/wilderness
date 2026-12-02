@@ -1,0 +1,19 @@
+{
+  "levels": [
+    {
+      "level": 0,
+      "file": "pine.glb",
+      "triangles": 7895
+    },
+    {
+      "level": 1,
+      "file": "pine-lod1.glb",
+      "triangles": 5570
+    },
+    {
+      "level": 2,
+      "file": "pine-lod2.glb",
+      "triangles": 3751
+    }
+  ]
+}
