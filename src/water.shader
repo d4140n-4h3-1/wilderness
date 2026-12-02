@@ -39,6 +39,9 @@
                 (name: "obstacleCount", kind: Int(value: 0)),
                 (name: "obstacles", kind: Vector4Array(value: [], max_len: 8)),
                 (name: "obstacleCurrent", kind: Float(value: 0.0)),
+                // The center, half width and ripple reach of the waterfall's impact.
+                // A zero reach disables the effect on every other body of water.
+                (name: "fallsImpact", kind: Vector4(value: (0.0, 0.0, 0.0, 0.0))),
                 // Wilderness: seconds gone by, which carries the water downstream at each
                 // stretch's own speed (see the vertex normal); and the haze, as the renderer's fog
                 // pass lays it, which the water, drawn after that pass, must lay over itself.
@@ -711,6 +714,26 @@
                         let ring = 0.083 * cos(25.0 * clearance - angle)
                             + 0.028 * cos(43.0 * clearance - 2.0 * angle + ellipse.x * 0.9);
                         contactSlope += outward * ring * envelope / stretch;
+                    }
+                    let impact = properties.fallsImpact;
+                    if (impact.w > 0.0 && eyeDistance < 36.0) {
+                        let offset = worldPosition.xz - impact.xy;
+                        if (all(abs(offset) < vec2f(impact.z + 2.0 * impact.w))) {
+                            // Measure outward from a short line across the sheet. Downstream
+                            // current stretches the wavefront; it stays anchored at the impact.
+                            let delta = offset - vec2f(clamp(offset.x, -impact.z, impact.z), 0.0);
+                            let radius = length(delta);
+                            let outward = delta / max(radius, 0.01);
+                            let stretch = 1.0 + 0.65 * max(dot(outward, flowDirection), 0.0);
+                            let distance = radius / stretch;
+                            let envelope = smoothstep(0.12, 0.45, distance)
+                                * (1.0 - smoothstep(1.3, impact.w, distance))
+                                * (1.0 - smoothstep(17.0, 36.0, eyeDistance));
+                            let clock = 6.2831853 * properties.obstaclePhase;
+                            let ring = 0.077 * cos(distance * 12.4 - 2.0 * clock)
+                                + 0.032 * cos(distance * 19.6 - 3.0 * clock + offset.x * 1.8);
+                            contactSlope += outward * ring * envelope / stretch;
+                        }
                     }
                     if (dot(contactSlope, contactSlope) > 0.0) {
                         normal = normalize(normal - vec3f(contactSlope.x, 0.0, contactSlope.y));

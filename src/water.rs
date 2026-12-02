@@ -412,6 +412,13 @@ impl Water {
         river_material.data_ref().set_property("extinction", FRESHWATER);
         // Fern River's water coloured as plant_life's (its "Water depth tint").
         river_material.data_ref().set_property("depthTint", 2.0f32);
+        if terrain.channels.iter().any(|channel| channel.falls) {
+            use crate::terrain::{FALL_WIDTH, FALL_X, RIVER_WATER, cliff_z, curtain_bow, landing_out};
+            let landing = cliff_z(FALL_X) - landing_out() - curtain_bow(0.5);
+            let drop = crate::terrain::upper_reach(0.0).3 - RIVER_WATER;
+            let half_width = 0.5 * FALL_WIDTH * (1.0 + crate::falls::spread(drop));
+            river_material.data_ref().set_property("fallsImpact", Vector4::new(FALL_X, landing, half_width, 5.8));
+        }
         river.build(scene, terrain.channels[0].name, &river_material);
         ribbons.push(Ribbon::new(&river, river_material, RIVER_ROLL));
         surfaces.insert(0, river.corners());
