@@ -1,11 +1,6 @@
-// The mist at the foot of Fern Falls, as plant_life's prototype makes it (environments/fern-falls,
-// `mist`): a box of volume - its "Soft turbulent spray" - whose density is drifting noise (scale 6
-// over the box, times 3.4) inside a soft ellipsoid (from 0.07 to 0.46 of the box out from a point
-// 0.46 along it, 0.28 up and 0.53 toward the cliff), scattering light of (0.87, 0.94, 0.96). There
-// Cycles renders the volume; here it is marched along each ray through the box, from where the
-// ray enters it (or the eye, inside it) to where it leaves it or meets what is in front. Both
-// sides of the box are drawn, each pixel kept once: on the face the ray enters by, from outside,
-// and on the far face, from inside.
+// Depth-clipped mist at the foot of Fern Falls. A low impact cloud feeds a diffuse
+// plume. A pixel marches the segment visible in front of opaque geometry, from the
+// entry face when outside the box or from the camera when inside it.
 (
     name: "WildernessMist",
 
@@ -87,9 +82,6 @@
 
            fragment_shader:
                r#"
-                // How many steps along a ray through it.
-                const STEPS: i32 = 28;
-
                 fn linearDepth(z: f32) -> f32 {
                     return (fyrox_cameraData.zFar * fyrox_cameraData.zNear)
                          / (fyrox_cameraData.zFar - z * fyrox_cameraData.zRange);
@@ -130,6 +122,18 @@
                     return clamp(0.5 + 0.75 * n / 1.5 * 1.4, 0.0, 1.0);
                 }
 
+                // Keep this profile in sync with the other mist pass. The impact is dense
+                // near the water, with a lighter plume curling up and away from the cliff.
+                fn mistEnvelope(g: vec3f) -> f32 {
+                    let core = (g - vec3f(0.46, 0.20, 0.55)) * vec3f(0.96, 1.32, 1.14);
+                    let drift = (g - vec3f(0.49, 0.40, 0.42)) * vec3f(1.12, 1.0, 1.16);
+                    let impact = 1.0 - smoothstep(0.015, 0.19, dot(core, core));
+                    let plume = 1.0 - smoothstep(0.01, 0.16, dot(drift, drift));
+                    let edges = min(g, vec3f(1.0) - g);
+                    let fade = smoothstep(0.0, 0.095, min(edges.x, min(edges.y, edges.z)));
+                    return (0.80 * impact + 0.35 * plume) * fade;
+                }
+
                 @fragment fn fs_main(@builtin(position) fragCoord: vec4f, @location(0) world: vec3f) -> @location(0) vec4f {
                     let eye = fyrox_cameraData.position;
                     let toward = world - eye;
@@ -164,25 +168,22 @@
                     // Each pixel's steps a little apart from its neighbours', for the temporal
                     // smoothing to blend.
                     let jitter = fract(sin(dot(fragCoord.xy, vec2f(12.9898, 78.233))) * 43758.547 + properties.time * 7.31);
-                    let step = (leave - enter) / f32(STEPS);
-                    let w = properties.time * 0.027 * 24.0;
                     let size = hi - lo;
-                    var through = 1.0;
-                    for (var i = 0; i < STEPS; i += 1) {
+                    let travel = leave - enter;
+                    let steps = i32(clamp(ceil(length(direction / size) * travel * 20.0), 4.0, 20.0));
+                    let step = travel / f32(steps);
+                    let w = properties.time * 0.027 * 24.0;
+                    var opticalDepth = 0.0;
+                    for (var i = 0; i < steps; i += 1) {
                         let p = eye + direction * (enter + (f32(i) + jitter) * step);
                         let g = (p - lo) / size;
-                        let envelope = 1.0 - smoothstep(0.07, 0.46, distance(g, vec3f(0.46, 0.28, 0.53)));
+                        let envelope = mistEnvelope(g);
                         if (envelope <= 0.0) {
                             continue;
                         }
-                        let density = properties.density * turbulence(g, w) * envelope;
-                        let taken = exp(-density * step);
-                        through *= taken;
-                        if (through < 0.01) {
-                            break;
-                        }
+                        opticalDepth += turbulence(g, w) * envelope;
                     }
-                    let alpha = 1.0 - through;
+                    let alpha = 1.0 - exp(-properties.density * step * opticalDepth);
                     if (alpha <= 0.002) {
                         discard;
                     }

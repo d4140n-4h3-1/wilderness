@@ -74,6 +74,8 @@
                 // path: 1 for the upper river and its falls (`upper_water_tint`), 2 for Fern River
                 // (its "Water depth tint"), 0 for neither.
                 (name: "depthTint", kind: Float(value: 0.0)),
+                // Along-channel coordinate at the upper river's join with the curtain.
+                (name: "upperJoinDistance", kind: Float(value: -1.0)),
                 // Wilderness: the falls' mist (see `mist.shader`): its box, how dense, the time
                 // it has drifted for and the light on it; the water in it or behind it seen through
                 // it. A density of 0: none.
@@ -384,6 +386,18 @@
                     let n = mistNoise(p) + 0.5 * mistNoise(p * 2.0 + vec3f(19.0, 7.0, 3.0) - vec3f(w * 1.1, 0.0, w * 0.7));
                     return clamp(0.5 + 0.75 * n / 1.5 * 1.4, 0.0, 1.0);
                 }
+                // Keep this profile in sync with the other mist pass. The impact is dense
+                // near the water, with a lighter plume curling up and away from the cliff.
+                fn mistEnvelope(g: vec3f) -> f32 {
+                    let core = (g - vec3f(0.46, 0.20, 0.55)) * vec3f(0.96, 1.32, 1.14);
+                    let drift = (g - vec3f(0.49, 0.40, 0.42)) * vec3f(1.12, 1.0, 1.16);
+                    let impact = 1.0 - smoothstep(0.015, 0.19, dot(core, core));
+                    let plume = 1.0 - smoothstep(0.01, 0.16, dot(drift, drift));
+                    let edges = min(g, vec3f(1.0) - g);
+                    let fade = smoothstep(0.0, 0.095, min(edges.x, min(edges.y, edges.z)));
+                    return (0.80 * impact + 0.35 * plume) * fade;
+                }
+
                 fn mistThrough(eye: vec3f, p: vec3f, jitter: f32) -> f32 {
                     if (properties.mistDensity <= 0.0) {
                         return 1.0;
@@ -403,20 +417,21 @@
                     if (leave <= enter) {
                         return 1.0;
                     }
-                    let steps = 14;
-                    let step = (leave - enter) / f32(steps);
-                    let w = properties.mistTime * 0.027 * 24.0;
                     let size = hi - lo;
-                    var through = 1.0;
+                    let travel = leave - enter;
+                    let steps = i32(clamp(ceil(length(direction / size) * travel * 12.0), 3.0, 12.0));
+                    let step = travel / f32(steps);
+                    let w = properties.mistTime * 0.027 * 24.0;
+                    var opticalDepth = 0.0;
                     for (var i = 0; i < steps; i += 1) {
                         let q = eye + direction * (enter + (f32(i) + jitter) * step);
                         let g = (q - lo) / size;
-                        let envelope = 1.0 - smoothstep(0.07, 0.46, distance(g, vec3f(0.46, 0.28, 0.53)));
+                        let envelope = mistEnvelope(g);
                         if (envelope > 0.0) {
-                            through *= exp(-properties.mistDensity * mistTurbulence(g, w) * envelope * step);
+                            opticalDepth += mistTurbulence(g, w) * envelope;
                         }
                     }
-                    return through;
+                    return exp(-properties.mistDensity * step * opticalDepth);
                 }
 
                 fn linearDepth(z: f32) -> f32 {
@@ -475,6 +490,12 @@
                         discard;
                     }
                     let crest = select(crestMark, crestMark - 2.0, closedBody);
+                    // The river and curtain share their downstream coordinate at the join.
+                    // Use it on both surfaces so the quiet water never ends at a mesh edge.
+                    let pool = select(0.0, smoothstep(-9.0, -1.0, uv.x - properties.upperJoinDistance),
+                                      properties.upperJoinDistance >= 0.0);
+                    let fallingDepth = max(properties.fallsFrame.y - worldPosition.y, 0.0);
+                    let quietWater = pool * (1.0 - smoothstep(0.04, 1.45, fallingDepth));
                     // Reconstruct the distance from this fragment to the opaque riverbed.
                     let sceneDepth = textureLoad(fyrox_sceneDepth_tex, vec2i(fragCoord.xy), 0);
                     let fragmentDepth = linearDepth(fragCoord.z);
@@ -555,7 +576,7 @@
                         * capillaryWeight * gust * properties.waveStrength;
                     // Wilderness: the falls' crest smoother, its ripples' bump 56% less at most
                     // (plant_life 80a17a9), so it mirrors the sky at a grazing look.
-                    let crestRipples = 1.0 - 0.56 * crest;
+                    let crestRipples = mix(1.0 - 0.56 * crest, 0.35, quietWater);
                     let channelNormal = normalize(mix(upward, mix(upward, tangentNormal, 0.72)
                         + vec3f(-capillary.x, 0.0, -capillary.y), crestRipples));
 
@@ -577,24 +598,19 @@
                                 1.0 - smoothstep(radius2 * 0.1225, radius2, dot(delta, delta)));
                         }
                     }
-                    // The falls' drifting foam: where on its noise, and how many of its cells a
-                    // pixel spans (worked out here, where every pixel runs alike).
-                    let drifting = vec2f(worldPosition.x * 6.35 + worldPosition.z * 5.17,
-                                         (worldPosition.y + properties.flowTime * 8.64) * 1.46);
+                    // Advect the foam in fall time rather than world height. Its detail starts
+                    // compact at the crest and stretches as the water accelerates.
+                    let fallDepth = fallingDepth;
+                    let fallSeconds = sqrt(2.0 * fallDepth / 9.81);
+                    let carried = fallSeconds - properties.flowTime;
+                    let acrossFall = worldPosition.x - properties.fallsFrame.x;
+                    let drifting = vec2f(acrossFall * 5.8 + worldPosition.z * 0.31, carried * 7.2);
+                    let longStreaks = vec2f(acrossFall * 1.45, carried * 1.85);
+                    let tears = vec2f(acrossFall * 2.3 + 11.0, carried * 3.1 + 5.0);
                     let driftingSeen = fwidth(drifting);
-                    let driftingFootprint = max(driftingSeen.x, driftingSeen.y);
-                    // Wilderness: a falls this tall (3.5 times the prototype's) shows what its
-                    // prototype's does not: long streaks of whitewater running down most of it, and
-                    // the sheet tearing into strands and gaps as it falls. Both carried down with the
-                    // water: their places along it the time it has fallen to get there, so they
-                    // stretch out as it speeds up (half a second of fall to a cell of the streaks: a
-                    // meter or so by the lip, some six by the foot).
-                    let fallDepth = max(properties.fallsFrame.y - worldPosition.y, 0.0);
-                    let fallSeconds = sqrt(2.0 * 9.81 * fallDepth) / 9.81;
-                    let longStreaks = vec2f(worldPosition.x * 1.6, (fallSeconds - properties.flowTime) * 2.0);
-                    let tears = vec2f(worldPosition.x * 2.3 + 11.0, (fallSeconds - properties.flowTime) * 3.1 + 5.0);
                     let longSeen = fwidth(longStreaks);
                     let tearsSeen = fwidth(tears);
+                    let driftingFootprint = max(driftingSeen.x, driftingSeen.y);
                     let longFootprint = max(longSeen.x, longSeen.y);
                     let tearsFootprint = max(tearsSeen.x, tearsSeen.y);
                     // plant_life's river ripples on its falls (its water's bump: noise of scale 3.8
@@ -603,10 +619,21 @@
                     let ripples = vec2f(worldPosition.x * 3.8 * 0.70, worldPosition.y * 3.8);
                     let ripplesSeen = fwidth(ripples);
                     let ripplesFootprint = max(ripplesSeen.x, ripplesSeen.y);
-                    let foamNoise = fallsNoiseSeen(drifting, driftingFootprint);
-                    let curtainPattern = smoothstep(0.37, 0.68, foamNoise) * 0.84;
+                    var curtainPattern = 0.0;
+                    var streakWeight = 0.5;
+                    var curtainFoam = 0.0;
+                    var holding = 1.0;
                     var normal = channelNormal;
-                    if (fall < -0.5) {
+                    if (inSheet) {
+                        let foamNoise = fallsNoiseSeen(drifting, driftingFootprint);
+                        streakWeight = smoothstep(0.28, 0.72, fallsNoiseSeen(longStreaks, longFootprint));
+                        curtainPattern = smoothstep(0.40, 0.65, mix(foamNoise, streakWeight, 0.24)) * 0.72;
+                        let down = clamp(fallDepth / max(properties.fallsFrame.z, 0.01), 0.0, 1.0);
+                        let halfWidth = 0.5 * properties.fallsFrame.w * (1.0 + properties.fallsSpread * down * down);
+                        let edge = smoothstep(0.64, 1.0, abs(acrossFall) / max(halfWidth, 0.01));
+                        let fray = edge * smoothstep(0.10, 0.72, down);
+                        let gaps = 1.0 - smoothstep(0.31, 0.57, fallsNoiseSeen(tears, tearsFootprint));
+                        holding = 1.0 - 0.88 * fray * gaps;
                         // Falling water: shaded as it faces (the level water's waves, worked out on a
                         // level plane, break up on a falling one), bumped as plant_life's falls are -
                         // two Blender bumps, one on the other. First its river ripples: the height
@@ -620,10 +647,12 @@
                             fallsNoiseSeen(ripples + vec2f(3.8 * 0.70 * e, 0.0), ripplesFootprint) - r0,
                             fallsNoiseSeen(ripples + vec2f(0.0, 3.8 * e), ripplesFootprint) - r0) / e;
                         let rippleStrength = 0.23 * crestRipples; // (the lip 1.8 m deep: past the ramp)
-                        let f0 = foamNoise;
+                        curtainFoam = curtainPattern * aerated;
+                        // Convert a small height step to a fall-time step.
+                        let phasePerMeter = 7.2 / max(9.81 * fallSeconds, 2.0);
                         let foamSlope = vec2f(
-                            fallsNoiseSeen(drifting + vec2f(6.35 * e, 0.0), driftingFootprint) - f0,
-                            fallsNoiseSeen(drifting + vec2f(0.0, 1.46 * e), driftingFootprint) - f0) / e;
+                            fallsNoiseSeen(drifting + vec2f(5.8 * e, 0.0), driftingFootprint) - foamNoise,
+                            fallsNoiseSeen(drifting + vec2f(0.0, -phasePerMeter * e), driftingFootprint) - foamNoise) / e;
                         let foamStrength = curtainPattern * aerated;
                         // Bumped against the sheet: the slopes along x and up, less what lies along
                         // its normal.
@@ -784,7 +813,9 @@
                         if (properties.depthTint < 1.5) {
                             let deep = clamp(bedDepth / 1.45, 0.0, 1.0);
                             let shallow = 1.0 - deep * deep * (3.0 - 2.0 * deep);
-                            tint = vec3f(0.018 + 0.107 * shallow, 0.075 + 0.061 * shallow, 0.076 + 0.018 * shallow);
+                            let upperTint = vec3f(0.018 + 0.107 * shallow, 0.075 + 0.061 * shallow, 0.076 + 0.018 * shallow);
+                            let poolTint = vec3f(0.013, 0.056, 0.053);
+                            tint = mix(upperTint, poolTint, quietWater * (1.0 - shallow) * 0.78);
                         } else {
                             let shallow = pow(1.0 - clamp(bedDepth / 1.35, 0.0, 1.0), 1.6);
                             tint = vec3f(0.018 + 0.10 * shallow, 0.075 + 0.07 * shallow, 0.076 + 0.024 * shallow);
@@ -824,29 +855,6 @@
                     // Wilderness: white water where it falls steeply.
                     let whiteWater = smoothstep(0.08, 0.2, fall) * 0.35;
                     foam = max(foam, whiteWater * smoothstep(0.80, 0.97, mix(patchesB, patchesA, weightA)) * fineWeight * properties.foamStrength);
-                    // Wilderness: the falls' curtain (its fall -1 less how aerated it is): plant_life's
-                    // clear runs between bands of foam (1daf273) - its noise (scale 4.7 over
-                    // 1.35, 1.1 and 0.31 a meter across, along and up) drifting down it at 0.36 m a
-                    // frame, foam from 0.37 to 0.68 of it, at most 0.84, as aerated as it is.
-                    var curtainFoam = 0.0;
-                    if (fall < -0.5) {
-                        let aeration = clamp(-fall - 1.0, 0.0, 1.0);
-                        curtainFoam = curtainPattern * aeration;
-                        curtainFoam *= mix(0.5, 1.35, smoothstep(0.3, 0.7, fallsNoiseSeen(longStreaks, longFootprint)));
-                    }
-                    // Wilderness: how much of the sheet holds together here: torn, the further it has
-                    // fallen past a third of the way, and at its edges, into strands.
-                    var holding = 1.0;
-                    if (fall < -0.5) {
-                        let down = clamp(fallDepth / properties.fallsFrame.z, 0.0, 1.0);
-                        let halfWidth = 0.5 * properties.fallsFrame.w * (1.0 + properties.fallsSpread * down * down);
-                        let across = clamp(abs(worldPosition.x - properties.fallsFrame.x) / halfWidth, 0.0, 1.0);
-                        let threshold = 0.40 * smoothstep(0.3, 1.0, down)
-                                      + 0.32 * smoothstep(0.55, 1.0, across) * smoothstep(0.08, 0.5, down);
-                        let torn = fallsNoiseSeen(tears, tearsFootprint);
-                        holding = smoothstep(threshold - 0.05, threshold + 0.05, torn);
-                    }
-
                     // Convert premultiplied terms to the forward pass's straight-alpha blend.
                     let bodyWeight = absorption * (1.0 - fresnel);
                     // Wilderness: every glint, not only the sun's.
@@ -924,7 +932,7 @@
                         let aeration = clamp(-fall - 1.0, 0.0, 1.0);
                         let whitewater = vec3f(0.16 + 0.82 * aeration, 0.29 + 0.69 * aeration, 0.32 + 0.66 * aeration);
                         let scattered = (0.38 - 0.16 * aeration) * aeration
-                            * mix(0.65, 1.15, smoothstep(0.3, 0.7, fallsNoiseSeen(longStreaks, longFootprint)));
+                            * mix(0.80, 1.12, streakWeight);
                         premultiplied = mix(premultiplied, whitewater * mix(0.16, 1.0, daylight) * surfaceLight, scattered);
                         alpha = mix(alpha, 1.0, scattered);
                     }

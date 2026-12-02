@@ -353,6 +353,9 @@ impl Water {
                 // water, and its falls', coloured as plant_life's (`upper_water_tint`).
                 material.data_ref().set_property("shoreRipple", 1.0f32);
                 material.data_ref().set_property("depthTint", 1.0f32);
+                if let Some(&join) = channel.distances.last().filter(|_| channel.falls) {
+                    material.data_ref().set_property("upperJoinDistance", join);
+                }
             }
             let mut stream = stream;
             let mut drawn = None;
