@@ -162,7 +162,25 @@
 
                 @vertex fn vs_main(@location(0) position: vec3f, @location(1) uv: vec2f, @location(2) normal: vec3f) -> VertexOutput {
                     var output: VertexOutput;
-                    let local = vec4f(position, 1.0);
+                    var local = vec4f(position, 1.0);
+                    let impact = properties.fallsImpact;
+                    if (impact.w > 0.0) {
+                        let world = (fyrox_instanceData.worldMatrix * local).xyz;
+                        let offset = world.xz - impact.xy;
+                        let delta = offset - vec2f(clamp(offset.x, -impact.z, impact.z), 0.0);
+                        let radius = length(delta);
+                        let reach = 1.6 * impact.w;
+                        if (radius < reach) {
+                            // Wavelengths longer than the river grid can resolve cleanly.
+                            // The impact drives a raised boil and two outgoing wave trains.
+                            let clock = 6.2831853 * properties.obstaclePhase;
+                            let fade = 1.0 - smoothstep(2.0, reach, radius);
+                            let boil = 1.0 - smoothstep(0.2, 2.6, radius);
+                            let phase = 1.24 * radius - clock + 0.18 * offset.x;
+                            let surge = 0.22 * sin(phase) + 0.08 * sin(1.72 * radius - 2.0 * clock - 0.33 * offset.x);
+                            local.y += fade * (0.12 * boil + smoothstep(0.12, 0.65, radius) * surge);
+                        }
+                    }
                     output.position = fyrox_instanceData.worldViewProjection * local;
                     output.worldPosition = (fyrox_instanceData.worldMatrix * local).xyz;
                     output.flowUv = uv;
@@ -715,6 +733,7 @@
                             + 0.028 * cos(43.0 * clearance - 2.0 * angle + ellipse.x * 0.9);
                         contactSlope += outward * ring * envelope / stretch;
                     }
+                    var impactFoam = 0.0;
                     let impact = properties.fallsImpact;
                     if (impact.w > 0.0 && eyeDistance < 36.0) {
                         let offset = worldPosition.xz - impact.xy;
@@ -730,8 +749,14 @@
                                 * (1.0 - smoothstep(1.3, impact.w, distance))
                                 * (1.0 - smoothstep(17.0, 36.0, eyeDistance));
                             let clock = 6.2831853 * properties.obstaclePhase;
-                            let ring = 0.077 * cos(distance * 12.4 - 2.0 * clock)
-                                + 0.032 * cos(distance * 19.6 - 3.0 * clock + offset.x * 1.8);
+                            let ring = 0.14 * cos(distance * 12.4 - 2.0 * clock)
+                                + 0.060 * cos(distance * 19.6 - 3.0 * clock + offset.x * 1.8);
+                            let crest = sin(1.24 * radius - clock + 0.18 * offset.x);
+                            let breakup = 0.5 + 0.5 * sin(offset.x * 4.6 + 1.1 * sin(offset.y * 3.7)
+                                + 4.0 * radius - 2.0 * clock);
+                            let crestFoam = 0.64 * smoothstep(0.48, 0.92, crest) * envelope;
+                            let boilFoam = 0.44 * (1.0 - smoothstep(0.25, 2.0, radius));
+                            impactFoam = max(crestFoam, boilFoam) * smoothstep(0.18, 0.78, breakup);
                             contactSlope += outward * ring * envelope / stretch;
                         }
                     }
@@ -958,6 +983,9 @@
                     }
                     premultiplied = mix(premultiplied, vec3f(0.68, 0.76, 0.68) * mix(0.16, 1.0, daylight) * surfaceLight, foam);
                     alpha = mix(alpha, 1.0, foam);
+                    let impactWhite = vec3f(0.87, 0.94, 0.92) * mix(0.16, 1.0, daylight) * surfaceLight;
+                    premultiplied = mix(premultiplied, impactWhite, impactFoam);
+                    alpha = mix(alpha, 1.0, impactFoam);
                     if (aeration > 0.0) {
                         // Air entrained downstream of the crest scatters light before the foam
                         // is dense enough to hide the reflected and refracted water.
