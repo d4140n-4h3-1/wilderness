@@ -362,6 +362,9 @@ pub struct CurtainPoint {
 }
 
 pub(crate) const CURTAIN_COLUMNS: usize = 96;
+const APPROACH_ROWS: usize = 12;
+const FALL_ROWS: usize = 160;
+const SUBMERGED_FOOT: f32 = 0.22;
 
 /// The curtain, as the prototype's: a broad sheet from the upper river's level water, at `top`,
 /// over the lip, falling out to the river at `bottom`, where it lands at `landing` along z -
@@ -375,14 +378,43 @@ pub(crate) fn curtain(terrain: &Terrain, top: f32, bottom: f32, landing: f32, jo
     // Rows falling from the lip, and rows before it on the upper river's level water, from where
     // the sheet begins (plant_life 11b6d76: the join sits on level water, and the sheet rolls
     // over the lip without a seam).
-    let (columns, falling, approach) = (CURTAIN_COLUMNS, 160usize, 12usize);
-    let rows = falling + approach;
+    let (columns, falling, approach) = (CURTAIN_COLUMNS, FALL_ROWS, APPROACH_ROWS);
+    // Bake one submerged row beyond the impact. The water still reaches the original landing
+    // at the original time, while the curtain closes under the river instead of floating above it.
+    let rows = falling + approach + 1;
     let fall_time = (2.0 * (top - bottom) / terrain::GRAVITY).sqrt();
+    let end_time = (2.0 * (top - terrain::RIVER_WATER + SUBMERGED_FOOT) / terrain::GRAVITY).sqrt();
+    let time_at = |row: f32| {
+        let fraction = row / falling as f32;
+        fall_time * fraction.clamp(0.0, 1.0) + (row - falling as f32).max(0.0) * (end_time - fall_time)
+    };
     // How many of the prototype's drops this one falls: its edges fray as far, for its height.
     let scale = (top - bottom) / PROTOTYPE_DROP;
-    let shores: Vec<(f32, f32)> =
-        (0..=approach).map(|k| terrain.upper_shores(terrain::JOIN_DISTANCE * (approach - k) as f32 / approach as f32)).collect();
-    let outward = |u: f32, x: f32| (terrain::cliff_z(x) - landing + terrain::curtain_bow(u)) / fall_time;
+    let shores: Vec<(f32, f32)> = (0..=approach)
+        .map(|k| {
+            let distance = terrain::JOIN_DISTANCE * (approach - k) as f32 / approach as f32;
+            let (left, right) = terrain.upper_shores(distance);
+            // Cover the shallow strip between the sampled shoreline and the rendered bank.
+            // Bury the last few centimeters into the bank, fading the overlap to zero at the lip.
+            let overlap = 0.36 * (distance / 0.45).clamp(0.0, 1.0);
+            let bury = |shore: f32, direction: f32| {
+                for step in 1..=8 {
+                    let x = shore + direction * overlap * step as f32 / 8.0;
+                    if terrain.upper_bed(x, terrain::cliff_z(x) + distance) > top + 0.045 {
+                        return x;
+                    }
+                }
+                shore + direction * overlap
+            };
+            if k == 0 || k == approach {
+                (left, right)
+            } else {
+                (bury(left, -1.0), bury(right, 1.0))
+            }
+        })
+        .collect();
+    let lip_z = |u: f32| terrain::cliff_z(terrain::FALL_X + (u - 0.5) * terrain::FALL_WIDTH);
+    let launch_speed = |u: f32| (lip_z(u) - landing + terrain::curtain_bow(u)) / fall_time;
     let join_at = |u: f32| join[0].lerp(&join[1], u);
     let shore_at = |x: f32, distance: f32| Vector3::new(x, top, terrain::cliff_z(x) + distance);
     // `r` rows down from the lip (negative: before it).
@@ -402,7 +434,8 @@ pub(crate) fn curtain(terrain: &Terrain, top: f32, bottom: f32, landing: f32, jo
             }
             return natural + (join_at(u) - nominal_join) * back;
         }
-        let t = r / falling as f32;
+        let elapsed = time_at(r);
+        let t = (elapsed / fall_time).min(1.0);
         let swell = (PI * t).sin();
         let edge = (2.0 * u - 1.0).abs().powi(5);
         // (Spreading as it falls further than the prototype's, by the square of how far down.)
@@ -413,9 +446,10 @@ pub(crate) fn curtain(terrain: &Terrain, top: f32, bottom: f32, landing: f32, jo
         let ridge = 0.049 * (43.0 * u + 7.0 * t + 2.0 * (6.0 * t + 9.0 * u).sin()).sin()
             + 0.025 * (107.0 * u - 15.0 * t + 3.0 * (19.0 * u + t * 4.0).sin()).sin()
             + 0.105 * (16.0 * u + 8.0 * t).sin();
-        let elapsed = fall_time * t;
-        // Bowed: its middle carried further out than its sides.
-        let z = terrain::cliff_z(x) - outward(u, x) * elapsed + ridge * t;
+        // Freeze each streamline's launch at the lip. Lateral surface detail cannot change
+        // its departure point or horizontal speed. Fade the small ridges at both contacts.
+        let ridge_weight = 4.0 * t * t * (1.0 - t);
+        let z = lip_z(u) - launch_speed(u) * elapsed + ridge * ridge_weight;
         let height = top - 0.5 * terrain::GRAVITY * elapsed * elapsed;
         Vector3::new(x, height, z)
     };
@@ -427,7 +461,8 @@ pub(crate) fn curtain(terrain: &Terrain, top: f32, bottom: f32, landing: f32, jo
         let mut along = vec![0.0f32; stride];
         for j in 0..=rows {
             let r = j as f32 - approach as f32;
-            let t = (r / falling as f32).max(0.0);
+            let elapsed = time_at(r);
+            let t = (elapsed / fall_time).min(1.0);
             // How far back along the level water: 1 where it begins.
             let approaching = (-r / approach as f32).clamp(0.0, 1.0);
             for i in 0..=columns {
@@ -465,7 +500,7 @@ pub(crate) fn curtain(terrain: &Terrain, top: f32, bottom: f32, landing: f32, jo
                 let speed = if r < 0.0 {
                     terrain::upper_current(at.x, at.z)
                 } else {
-                    outward(u, front.x).hypot(terrain::GRAVITY * fall_time * t)
+                    launch_speed(u).hypot(terrain::GRAVITY * elapsed)
                 };
                 let crest = ((1.0 - approaching) * 1.7).clamp(0.0, 1.0) * (1.0 - (t / 0.40).clamp(0.0, 1.0));
                 let crest = crest * crest * (3.0 - 2.0 * crest);
@@ -607,8 +642,17 @@ mod tests {
         assert!(points[48].air == 0.0 && (points[48].position - points[half + 48].position).norm() < 0.01);
         let top = vertices.iter().map(|p| p.y).fold(f32::MIN, f32::max);
         let low = vertices.iter().map(|p| p.y).fold(f32::MAX, f32::min);
-        // (Its back face, set behind the front, a few centimeters lower at the foot.)
-        assert!((top - 30.2).abs() < 0.05 && (low - 0.04).abs() < 0.08, "{top} to {low}");
+        assert!((top - 30.2).abs() < 0.05 && low <= terrain::RIVER_WATER - SUBMERGED_FOOT + 1e-4, "{top} to {low}");
+        let stride = CURTAIN_COLUMNS + 1;
+        let mid = CURTAIN_COLUMNS / 2;
+        let at = |row: usize| points[(APPROACH_ROWS + row) * stride + mid];
+        assert!((at(FALL_ROWS).position.y - 0.04).abs() < 1e-4);
+        assert!((at(FALL_ROWS).position.z - (landing - terrain::curtain_bow(0.5))).abs() < 1e-4);
+        assert!(at(FALL_ROWS + 1).position.y < terrain::RIVER_WATER);
+        let quarter_drop = at(0).position.y - at(FALL_ROWS / 4).position.y;
+        let half_drop = at(0).position.y - at(FALL_ROWS / 2).position.y;
+        assert!((half_drop - 4.0 * quarter_drop).abs() < 1e-4);
+        assert!(at(FALL_ROWS).speed > at(FALL_ROWS / 2).speed);
         // Landing in the river, out past its near bank.
         let lowest = vertices.iter().fold(vertices[0], |a, &b| if b.y < a.y { b } else { a });
         assert!(lowest.z < terrain::river_north(lowest.x) - 1.0, "lands at {lowest:?}");

@@ -631,7 +631,7 @@
                         let down = clamp(fallDepth / max(properties.fallsFrame.z, 0.01), 0.0, 1.0);
                         let halfWidth = 0.5 * properties.fallsFrame.w * (1.0 + properties.fallsSpread * down * down);
                         let edge = smoothstep(0.64, 1.0, abs(acrossFall) / max(halfWidth, 0.01));
-                        let fray = edge * smoothstep(0.10, 0.72, down);
+                        let fray = edge * smoothstep(0.16, 0.72, down) * (1.0 - smoothstep(0.84, 1.0, down));
                         let gaps = 1.0 - smoothstep(0.31, 0.57, fallsNoiseSeen(tears, tearsFootprint));
                         holding = 1.0 - 0.88 * fray * gaps;
                         // Falling water: shaded as it faces (the level water's waves, worked out on a
