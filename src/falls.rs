@@ -154,6 +154,7 @@ impl Falls {
             drawn.push(("Waterfall foam", 1.0, foam(landing, seed)));
         }
         drawn.push(("Waterfall fine spray", 4.0, fine_spray(seed, top, landing)));
+        drawn.push(("Waterfall entrained air", 5.0, impact_bubbles(terrain, seed, landing)));
         for (name, mode, data) in drawn {
             let mut material = Material::from_shader(shader.clone());
             material.set_property("mode", mode);
@@ -606,6 +607,45 @@ fn fine_spray(seed: u64, top: f32, landing: Vector3<f32>) -> SurfaceData {
 }
 
 /// The mist's box, from its least corner `low` to its most `high`: its six faces.
+/// Seed an underwater plume across the impact. Each quad stores its maximum dive and seeds
+/// for its phase, rise rate, and size. The shader animates it with the existing falls clock.
+fn impact_bubbles(terrain: &Terrain, seed: u64, landing: Vector3<f32>) -> SurfaceData {
+    const BUBBLES: usize = 384;
+    let mut random = Random(seed ^ 0xa1b8_b1e5);
+    let mut vertices = Vec::with_capacity(BUBBLES * 4 + 2);
+    let mut triangles = Vec::with_capacity(BUBBLES * 2);
+    let width = terrain::FALL_WIDTH * (1.0 + spread(terrain::upper_reach(0.0).3 - terrain::RIVER_WATER));
+    for _ in 0..BUBBLES {
+        let u = random.unit();
+        let x = landing.x + (u - 0.5) * width;
+        let z = landing.z - terrain::curtain_bow(u) + random.between(-0.34, 0.34);
+        // Keep the plume clear of the bed along the downstream drift.
+        let bed = [0.0, 0.9, 1.8].into_iter()
+            .flat_map(|drift| [-0.9, 0.0, 0.9].map(|dx| terrain.height(x + dx, z - drift)))
+            .fold(f32::NEG_INFINITY, f32::max);
+        let depth = (terrain::RIVER_WATER - bed - 0.18).clamp(0.0, 3.4);
+        if depth < 0.25 {
+            continue;
+        }
+        let parameters = Vector3::new(depth * random.between(0.35, 1.0), random.unit(), random.unit());
+        let origin = Vector3::new(x, terrain::RIVER_WATER, z);
+        let first = vertices.len() as u32;
+        for corner in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
+            vertices.push(vertex(origin, Vector2::new(corner.0, corner.1), parameters));
+        }
+        triangles.push(TriangleDefinition([first, first + 1, first + 2]));
+        triangles.push(TriangleDefinition([first, first + 2, first + 3]));
+    }
+    // Include the shader-driven offsets in the mesh bounds used for frustum culling.
+    for corner in [
+        Vector3::new(landing.x - width * 0.5 - 1.1, terrain::RIVER_WATER - 3.55, landing.z - terrain::curtain_bow(0.5) - 2.2),
+        Vector3::new(landing.x + width * 0.5 + 1.1, terrain::RIVER_WATER, landing.z + 0.5),
+    ] {
+        vertices.push(vertex(corner, Vector2::zeros(), Vector3::zeros()));
+    }
+    surface(vertices, triangles)
+}
+
 fn mist_box(low: Vector3<f32>, high: Vector3<f32>) -> SurfaceData {
     let corner = |k: usize| Vector3::new(if k & 1 == 0 { low.x } else { high.x }, if k & 2 == 0 { low.y } else { high.y }, if k & 4 == 0 { low.z } else { high.z });
     let vertices = (0..8).map(|k| vertex(corner(k), Vector2::zeros(), Vector3::y())).collect();

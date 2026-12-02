@@ -27,6 +27,8 @@
 //    its normal three numbers of its own (how far down the sheet it leaves, and across, and when).
 //    It leaves the sheet's face as fast as the water there, thrown out and aside, falls under
 //    gravity for a second or so and is born again; never under the river's water.
+// 5. Entrained air at the impact: billboards pushed down, then carried away and up.
+
 (
     name: "WildernessFalls",
 
@@ -107,6 +109,30 @@
                     output.sheet = normal.xy;
                     if (properties.mode < 1.5) {
                         output.position = fyrox_cameraData.viewProjectionMatrix * vec4f(position, 1.0);
+                        return output;
+                    }
+                    if (properties.mode > 4.5) {
+                        let age = fract(properties.time / mix(2.3, 5.2, normal.z) + normal.y);
+                        let dive = clamp(age / 0.25, 0.0, 1.0);
+                        let rise = clamp((age - 0.25) / 0.75, 0.0, 1.0);
+                        // Rapid entrainment, a smooth turnaround, then buoyant ascent.
+                        let depth = normal.x * (dive * (2.0 - dive) - rise * rise);
+                        let drift = smoothstep(0.13, 1.0, age);
+                        let sway = sin(age * 15.0 + normal.y * 6.2831853) * 0.12 * drift;
+                        let place = position + vec3f(
+                            (normal.z - 0.5) * 1.38 * drift + sway,
+                            -0.055 - depth,
+                            -1.65 * drift + sway * 0.45
+                        );
+                        let fade = smoothstep(0.0, 0.05, age) * (1.0 - smoothstep(0.90, 1.0, age));
+                        let eye = fyrox_cameraData.position;
+                        let view = normalize(eye - place + vec3f(0.00001));
+                        let side = normalize(vec3f(view.z, 0.0, -view.x) + vec3f(0.00001, 0.0, 0.0));
+                        let up = cross(view, side);
+                        let radius = mix(0.012, 0.052, normal.z * normal.z) * mix(0.82, 1.0, rise);
+                        let corner = place + (side * uv.x + up * uv.y) * radius;
+                        output.position = fyrox_cameraData.viewProjectionMatrix * vec4f(corner, 1.0);
+                        output.life = vec2f(fade, depth);
                         return output;
                     }
                     if (properties.mode > 3.5) {
@@ -272,6 +298,19 @@
                         }
                         let colour = vec3f(0.69 + 0.21 * breakup, 0.79 + 0.13 * breakup, 0.78 + 0.14 * breakup);
                         return vec4f(colour * light * 1.5, alpha);
+                    }
+                    if (properties.mode > 4.5) {
+                        let r = length(uv);
+                        if (r > 1.0) {
+                            discard;
+                        }
+                        // A bright thin rim and an off-center glint leave the center transparent.
+                        let rim = smoothstep(0.60, 0.92, r) * (1.0 - smoothstep(0.94, 1.0, r));
+                        let glint = 1.0 - smoothstep(0.05, 0.31, length(uv - vec2f(-0.35, 0.46)));
+                        let above = smoothstep(properties.sheet.y, properties.sheet.y + 0.30, fyrox_cameraData.position.y);
+                        let attenuation = exp(-life.y * mix(0.24, 1.15, above));
+                        let alpha = (0.04 + 0.57 * rim + 0.33 * glint) * life.x * attenuation;
+                        return vec4f(vec3f(0.66, 0.84, 0.87) * light * (0.9 + 0.75 * glint), alpha);
                     }
                     if (properties.mode > 2.5) {
                         // A droplet: round, sunlit.
