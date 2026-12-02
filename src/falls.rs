@@ -361,6 +361,8 @@ pub struct CurtainPoint {
     pub crest: f32,
 }
 
+pub(crate) const CURTAIN_COLUMNS: usize = 96;
+
 /// The curtain, as the prototype's: a broad sheet from the upper river's level water, at `top`,
 /// over the lip, falling out to the river at `bottom`, where it lands at `landing` along z -
 /// narrowing a little as it swells, its edges ragged lower down, ridges in its face. Ballistic:
@@ -369,11 +371,11 @@ pub struct CurtainPoint {
 /// which tapers to nearly nothing where it begins on the level water, so it joins the upper river
 /// without a seam; closed along its sides and foot, open where it joins. Its points, and its
 /// triangles.
-pub fn curtain(terrain: &Terrain, top: f32, bottom: f32, landing: f32) -> (Vec<CurtainPoint>, Vec<[u32; 3]>) {
+pub(crate) fn curtain(terrain: &Terrain, top: f32, bottom: f32, landing: f32, join: [Vector3<f32>; 2]) -> (Vec<CurtainPoint>, Vec<[u32; 3]>) {
     // Rows falling from the lip, and rows before it on the upper river's level water, from where
     // the sheet begins (plant_life 11b6d76: the join sits on level water, and the sheet rolls
     // over the lip without a seam).
-    let (columns, falling, approach) = (96usize, 160usize, 12usize);
+    let (columns, falling, approach) = (CURTAIN_COLUMNS, 160usize, 12usize);
     let rows = falling + approach;
     let fall_time = (2.0 * (top - bottom) / terrain::GRAVITY).sqrt();
     // How many of the prototype's drops this one falls: its edges fray as far, for its height.
@@ -381,7 +383,10 @@ pub fn curtain(terrain: &Terrain, top: f32, bottom: f32, landing: f32) -> (Vec<C
     let shores: Vec<(f32, f32)> =
         (0..=approach).map(|k| terrain.upper_shores(terrain::JOIN_DISTANCE * (approach - k) as f32 / approach as f32)).collect();
     let outward = |u: f32, x: f32| (terrain::cliff_z(x) - landing + terrain::curtain_bow(u)) / fall_time;
+    let join_at = |u: f32| join[0].lerp(&join[1], u);
+    let shore_at = |x: f32, distance: f32| Vector3::new(x, top, terrain::cliff_z(x) + distance);
     // `r` rows down from the lip (negative: before it).
+    // Fade from the ribbon's exact end edge (including bank burial) to the curved lip.
     let place = |u: f32, r: f32| {
         if r < 0.0 {
             let back = -r / approach as f32;
@@ -389,8 +394,13 @@ pub fn curtain(terrain: &Terrain, top: f32, bottom: f32, landing: f32) -> (Vec<C
             let (k0, f) = ((k.floor() as usize).min(approach - 1), k - k.floor().min((approach - 1) as f32));
             let left = shores[k0].0 + (shores[k0 + 1].0 - shores[k0].0) * f;
             let right = shores[k0].1 + (shores[k0 + 1].1 - shores[k0].1) * f;
-            let x = left + (right - left) * u;
-            return Vector3::new(x, top, terrain::cliff_z(x) + terrain::JOIN_DISTANCE * back);
+            let natural = shore_at(left + (right - left) * u, terrain::JOIN_DISTANCE * back);
+            let (start_left, start_right) = shores[0];
+            let nominal_join = shore_at(start_left + (start_right - start_left) * u, terrain::JOIN_DISTANCE);
+            if back >= 1.0 {
+                return join_at(u);
+            }
+            return natural + (join_at(u) - nominal_join) * back;
         }
         let t = r / falling as f32;
         let swell = (PI * t).sin();
@@ -578,7 +588,9 @@ mod tests {
     fn the_curtain_falls_from_the_lip_to_the_river_out_from_the_cliff() {
         let landing = terrain::cliff_z(terrain::FALL_X) - terrain::landing_out();
         let terrain = Terrain::new(crate::game::SEED);
-        let (points, triangles) = curtain(&terrain, 30.2, 0.04, landing);
+        let (left, right) = terrain.upper_shores(terrain::JOIN_DISTANCE);
+        let join = [left, right].map(|x| Vector3::new(x, 30.2, terrain::cliff_z(x) + terrain::JOIN_DISTANCE));
+        let (points, triangles) = curtain(&terrain, 30.2, 0.04, landing, join);
         let vertices = points.iter().map(|p| p.position).collect::<Vec<_>>();
         // Closed but where it joins the upper river: every side of its triangles shared by two,
         // but for the front and back of its first row.

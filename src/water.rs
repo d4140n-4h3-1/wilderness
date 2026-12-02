@@ -744,20 +744,32 @@ fn water_body(surface: &Surface, channel: &Channel, terrain: &Terrain) -> Surfac
 /// (its fall -1 less that: shaded as it faces, its foam drifting down it - see `water.shader`).
 fn curtain(surface: &Surface, channel: &Channel, terrain: &Terrain) -> Surface {
     let stride = ribbon_columns(channel) as usize + 1;
-    let end = &surface.vertices[surface.vertices.len() - stride];
+    let end = &surface.vertices[surface.vertices.len() - stride..];
+    let first = end[0];
+    let last = end[stride - 1];
     let top = channel.water(channel.points.len() - 1);
     let bottom = crate::terrain::RIVER_WATER + 0.026;
     let landing = crate::terrain::cliff_z(crate::terrain::FALL_X) - crate::terrain::landing_out();
-    let (points, triangles) = crate::falls::curtain(terrain, top, bottom, landing);
-    let west = points[0].position.x - points[0].across;
+    let (points, triangles) = crate::falls::curtain(terrain, top, bottom, landing, [first.position, last.position]);
+    let west = first.position.x;
     let vertices = points
         .iter()
-        .map(|p| Vert {
-            position: p.position,
-            uv: Vector2::new(end.uv.x + p.along, end.uv.y + p.across + (west - end.position.x)),
-            flow: Vector2::new(p.speed.max(0.05), if p.falling { -1.0 - p.air } else { 0.0 }),
-            // (2 more: a closed body, drawn from outside alone - see `water.shader`.)
-            crest: p.crest + 2.0,
+        .map(|p| {
+            // Match the ribbon's flow and coordinates on the shared edge on both faces.
+            let across = p.across / (last.position.x - west);
+            let at_join = first.lerp(&last, across);
+            let sample = across.clamp(0.0, 1.0) * (stride - 1) as f32;
+            let index = (sample.floor() as usize).min(stride - 2);
+            let join_flow = end[index].flow.lerp(&end[index + 1].flow, sample - index as f32);
+            let flow = Vector2::new(p.speed.max(0.05), if p.falling { -1.0 - p.air } else { 0.0 });
+            let blend = (p.along / 0.35).clamp(0.0, 1.0);
+            Vert {
+                position: p.position,
+                uv: Vector2::new(at_join.uv.x + p.along, at_join.uv.y),
+                flow: join_flow.lerp(&flow, blend),
+                // The offset marks the closed body's outward faces for the shader.
+                crest: p.crest + 2.0,
+            }
         })
         .collect();
     Surface { vertices, triangles }
@@ -1098,6 +1110,27 @@ mod tests {
             let tol = 1.0e-4;
             (d0 > tol && d1 > tol && d2 > tol) || (d0 < -tol && d1 < -tol && d2 < -tol)
         })
+    }
+
+    #[test]
+    fn fern_falls_starts_on_the_upper_rivers_last_row() {
+        for seed in [1, crate::game::SEED] {
+            let terrain = Terrain::new(seed);
+            let channel = terrain.channels.iter().find(|channel| channel.falls).unwrap();
+            let river = ribbon(channel, &terrain);
+            let columns = ribbon_columns(channel) as usize;
+            let end = &river.vertices[river.vertices.len() - columns - 1..];
+            let fall = curtain(&river, channel, &terrain);
+            let subdivisions = crate::falls::CURTAIN_COLUMNS;
+            for (i, at) in fall.vertices[..=subdivisions].iter().enumerate() {
+                let sample = (i * columns) as f32 / subdivisions as f32;
+                let k = (sample.floor() as usize).min(columns - 1);
+                let want = end[k].lerp(&end[k + 1], sample - k as f32);
+                assert!((at.position - want.position).norm() < 1.0e-4);
+                assert!((at.uv - want.uv).norm() < 1.0e-4);
+                assert!((at.flow - want.flow).norm() < 1.0e-4);
+            }
+        }
     }
 
     #[test]
