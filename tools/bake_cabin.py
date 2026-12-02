@@ -10,6 +10,10 @@ The materials read each piece's own object coordinates (the grain runs along eac
 those are kept on the vertices as an attribute before the pieces are joined, and the materials
 read that instead.
 
+The door (36ce4a9) hangs from a hinge its driver swings - opening and gusts of wind. It is baked
+shut, then split off into its own mesh, "Cabin door", its origin on the hinge, for the game to
+swing as the driver does.
+
     blender -b --python tools/bake_cabin.py -- --seed 42 --size 4096 \
         --output data/props/woodland-cabin.glb
 """
@@ -73,6 +77,14 @@ def main():
     scene.cycles.device = "CPU"
     scene.cycles.samples = 1
 
+    # The door shut, its driver off: the game swings it.
+    hinge = bpy.data.objects["Door Hinge"]
+    hinge.driver_remove("rotation_euler", 2)
+    hinge.rotation_euler = (0.0, 0.0, 0.0)
+    bpy.context.view_layer.update()
+    hinge_at = hinge.matrix_world.translation.copy()
+    door = {o for o in hinge.children_recursive if o.type == "MESH"}
+
     pieces = [o for o in scene.objects if o.type == "MESH"]
     materials = {s.material for o in pieces for s in o.material_slots if s.material}
     # Apply the bevels and weighted normals, so the bake and the export see the same mesh; and
@@ -88,6 +100,8 @@ def main():
         obj.data = mesh
         own = mesh.attributes.new("piece_coordinates", "FLOAT_VECTOR", "POINT")
         own.data.foreach_set("vector", [c for v in mesh.vertices for c in v.co])
+        on_door = mesh.attributes.new("door_piece", "FLOAT", "POINT")
+        on_door.data.foreach_set("value", [1.0 if obj in door else 0.0] * len(mesh.vertices))
     for mat in materials:
         tree = mat.node_tree
         for link in list(tree.links):
@@ -162,13 +176,39 @@ def main():
     cabin.data.materials.clear()
     cabin.data.materials.append(baked)
     cabin.data.attributes.remove(cabin.data.attributes["piece_coordinates"])
+
+    # The door split off, its origin on the hinge.
+    flags = cabin.data.attributes["door_piece"].data
+    # Edit mode takes the selection from the vertices: the unwrap left them all selected.
+    for vertex in cabin.data.vertices:
+        vertex.select = flags[vertex.index].value > 0.5
+    for edge in cabin.data.edges:
+        edge.select = all(cabin.data.vertices[v].select for v in edge.vertices)
+    for polygon in cabin.data.polygons:
+        polygon.select = flags[polygon.vertices[0]].value > 0.5
+    bpy.ops.object.mode_set(mode="EDIT")
+    bpy.ops.mesh.separate(type="SELECTED")
+    bpy.ops.object.mode_set(mode="OBJECT")
+    door_mesh = next(o for o in bpy.context.selected_objects if o is not cabin)
+    door_mesh.name = "Cabin door"
+    door_mesh.data.name = "Cabin door"
+    bpy.context.scene.cursor.location = hinge_at
+    bpy.ops.object.select_all(action="DESELECT")
+    door_mesh.select_set(True)
+    bpy.context.view_layer.objects.active = door_mesh
+    bpy.ops.object.origin_set(type="ORIGIN_CURSOR")
+    for obj in (cabin, door_mesh):
+        obj.data.attributes.remove(obj.data.attributes["door_piece"])
+        obj.select_set(True)
+    print(f"cabin: door split off, {len(door_mesh.data.polygons)} faces, hinge at "
+          f"{tuple(round(c, 3) for c in hinge_at)}", flush=True)
     # Blender is z-up; glTF y-up (the exporter converts). The origin stays at the cabin's
     # middle, on the ground under its foundation.
     args.output.parent.mkdir(parents=True, exist_ok=True)
     bpy.ops.export_scene.gltf(filepath=str(args.output), export_format="GLB",
                               use_selection=True, export_tangents=True,
                               export_image_format="AUTO")
-    print(f"cabin: {len(cabin.data.polygons)} faces written to {args.output}")
+    print(f"cabin: {len(cabin.data.polygons)} faces and the door written to {args.output}")
 
 
 if __name__ == "__main__":

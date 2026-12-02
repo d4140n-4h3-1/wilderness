@@ -19,7 +19,7 @@ use fyrox::{
 };
 
 /// The capsule's radius, and half the height of its straight middle, in meters: 1.8 m tall.
-const RADIUS: f32 = 0.3;
+pub const RADIUS: f32 = 0.3;
 const HALF_HEIGHT: f32 = 0.6;
 /// From the body's middle to the soles of its feet.
 const TO_FEET: f32 = HALF_HEIGHT + RADIUS;

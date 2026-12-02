@@ -110,6 +110,10 @@ const TREES_SWAY: (f32, f32) = (60.0, 85.0);
 /// How many trees are swapped for another level of detail in a frame, at most (see `lod.rs`).
 const TREE_SWAPS_PER_FRAME: usize = 24;
 /// What the help line says once the forest has grown.
+/// What the player is shown when the crosshair is on the cabin's door within reach, and while
+/// they hold it.
+const DOOR_PROMPT: &str = "Hold click and move the mouse to open or shut the door";
+const DOOR_HELD_PROMPT: &str = "Mouse forward to push the door  ·  back to pull it";
 const HELP: &str = "WASD walk  ·  Shift run  ·  Space jump  ·  F flashlight  ·  L lantern  ·  R weather  ·  Click to look around  ·  Esc free the mouse";
 
 #[derive(Default, Debug, PartialEq, Visit, Reflect)]
@@ -191,6 +195,10 @@ pub struct Wilderness {
     #[visit(skip)]
     #[reflect(hidden)]
     wind: Option<Wind>,
+    /// The cabin's door, swinging in it.
+    #[visit(skip)]
+    #[reflect(hidden)]
+    cabin_door: Option<crate::cabin::Door>,
     #[visit(skip)]
     #[reflect(hidden)]
     gauge: WindGauge,
@@ -225,6 +233,12 @@ pub struct Wilderness {
     #[visit(skip)]
     #[reflect(hidden)]
     status: Handle<Text>,
+    /// The crosshair, and under it what the player can do with what it is on.
+    crosshair: Handle<Text>,
+    prompt: Handle<Text>,
+    #[visit(skip)]
+    #[reflect(hidden)]
+    prompting: &'static str,
     /// The time of day going by (see `day.rs`); none when WILDERNESS_DAY=0, the afternoon staying.
     #[visit(skip)]
     #[reflect(hidden)]
@@ -427,6 +441,25 @@ impl Wilderness {
         .with_font_size(18.0.into())
         .with_text("The forest is growing...")
         .build(&mut ui.build_ctx());
+        self.crosshair = TextBuilder::new(
+            WidgetBuilder::new()
+                .with_horizontal_alignment(HorizontalAlignment::Center)
+                .with_vertical_alignment(VerticalAlignment::Center)
+                .with_foreground(Brush::Solid(Color::from_rgba(255, 255, 255, 170)).into()),
+        )
+        .with_font_size(20.0.into())
+        .with_text("+")
+        .build(&mut ui.build_ctx());
+        self.prompt = TextBuilder::new(
+            WidgetBuilder::new()
+                .with_margin(Thickness { left: 0.0, top: 90.0, right: 0.0, bottom: 0.0 })
+                .with_horizontal_alignment(HorizontalAlignment::Center)
+                .with_vertical_alignment(VerticalAlignment::Center)
+                .with_foreground(Brush::Solid(Color::WHITE).into()),
+        )
+        .with_font_size(18.0.into())
+        .with_text("")
+        .build(&mut ui.build_ctx());
         self.gauge = WindGauge::build(ui);
     }
 
@@ -531,7 +564,11 @@ impl Wilderness {
         let scene = &mut ctx.scenes[self.scene];
         match (&terrain.cabin, &self.cabin) {
             (Some(cabin), Some(model)) if model.is_ok() => {
-                cabin.build(scene, model);
+                let root = cabin.build(scene, model);
+                self.cabin_door = cabin.hang_door(&mut scene.graph, root);
+                if self.cabin_door.is_none() {
+                    Log::warn(format!("{} has no door to swing", crate::cabin::PATH));
+                }
                 match &self.cabin_lantern {
                     Some(lantern) if lantern.is_ok() => {
                         cabin.hang_lantern(scene, lantern);
@@ -1002,10 +1039,29 @@ impl Plugin for Wilderness {
         if let Some(lantern) = &mut self.lantern {
             lantern.update(scene, self.player.camera(), self.player.yaw_pitch(), ctx.dt);
         }
+        // The door's controls, while the crosshair is on it within reach or the player holds it.
+        let prompt = match &self.cabin_door {
+            Some(door) if door.held() => DOOR_HELD_PROMPT,
+            Some(door) if self.mouse_captured => {
+                let eye = scene.graph[self.player.camera()].global_position();
+                let look = self.player.view_axes(&scene.graph).0.normalize();
+                if door.within_reach(eye, look) { DOOR_PROMPT } else { "" }
+            }
+            _ => "",
+        };
+        if prompt != self.prompting {
+            self.prompting = prompt;
+            ctx.user_interfaces.first_mut().send(self.prompt, TextMessage::Text(prompt.to_owned()));
+        }
         let started = std::time::Instant::now();
         let detailed = self.yoctite_drawing();
         if let Some(wind) = &mut self.wind {
             wind.update(ctx.dt);
+            if let Some(door) = &mut self.cabin_door {
+                let at = door.at();
+                let player = (self.player.feet(&scene.graph), crate::player::RADIUS);
+                door.update(&mut scene.graph, wind.at(at.x, at.z).norm(), Some(player), ctx.dt);
+            }
             // The grass, bent by the wind where the player stands: its gusts run over the field
             // in the shader.
             if let Some(grass) = &self.grass {
@@ -1105,7 +1161,14 @@ impl Plugin for Wilderness {
                 ..
             } => {
                 if self.mouse_captured && self.focused {
-                    self.player.look(delta.0 as f32, delta.1 as f32);
+                    // Holding the door, the mouse forward and back turns it, not the view.
+                    match &mut self.cabin_door {
+                        Some(door) if door.held() => {
+                            door.drag(-delta.1 as f32);
+                            self.player.look(delta.0 as f32, 0.0);
+                        }
+                        _ => self.player.look(delta.0 as f32, delta.1 as f32),
+                    }
                 }
             }
             Event::WindowEvent { event, .. } => match event {
@@ -1160,6 +1223,19 @@ impl Plugin for Wilderness {
                 } => {
                     if !self.mouse_captured {
                         self.set_mouse_captured(&mut ctx, true);
+                    } else if let Some(door) = &mut self.cabin_door {
+                        let graph = &ctx.scenes[self.scene].graph;
+                        let eye = graph[self.player.camera()].global_position();
+                        door.grab(eye, self.player.view_axes(graph).0.normalize());
+                    }
+                }
+                WindowEvent::MouseInput {
+                    state: ElementState::Released,
+                    button: MouseButton::Left,
+                    ..
+                } => {
+                    if let Some(door) = &mut self.cabin_door {
+                        door.release();
                     }
                 }
                 WindowEvent::Focused(focused) => {
