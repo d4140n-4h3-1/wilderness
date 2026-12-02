@@ -106,6 +106,26 @@
                          / (fyrox_cameraData.zFar - z * fyrox_cameraData.zRange);
                 }
 
+                // Where `p` lands on the screen (0 to 1, down from the top), and whether it lies
+                // before the eye.
+                fn onScreen(p: vec3f) -> vec3f {
+                    let clip = fyrox_cameraData.viewProjectionMatrix * vec4f(p, 1.0);
+                    if (clip.w <= 1e-4) {
+                        return vec3f(0.0, 0.0, 0.0);
+                    }
+                    let ndc = clip.xy / clip.w;
+                    return vec3f(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5, 1.0);
+                }
+
+                // What the opaque scene shows at `uv` on the screen, as a place in the world:
+                // along the eye's ray through it, as far as its depth.
+                fn sceneAt(uv: vec2f, size: vec2f) -> vec3f {
+                    let ndc = vec2f(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
+                    let ray = properties.eyeForward + properties.eyeRight * (size.x / size.y) * ndc.x + properties.eyeUp * ndc.y;
+                    let depth = textureLoad(fyrox_sceneDepth_tex, vec2i(uv * size), 0);
+                    return fyrox_cameraData.position + ray * min(linearDepth(depth), 400.0 / length(ray));
+                }
+
                 // Henyey-Greenstein: how much of the light scatters by `cosine` off its way.
                 fn phase(cosine: f32) -> f32 {
                     let g = ANISOTROPY;
@@ -155,12 +175,42 @@
                             through = toSurface;
                             surface = true;
                             if (direction.y > WINDOW) {
-                                // The world above, through Snell's window: brightest where it
-                                // looks straight up, its rim rippling.
-                                let rim = smoothstep(WINDOW, WINDOW + 0.05, direction.y);
-                                let ripple = 0.85 + 0.15 * sin(t * 2.3 + direction.x * 60.0) * sin(t * 1.9 + direction.z * 53.0);
-                                let above = select(colour, properties.sky, distance >= 399.0);
-                                colour = mix(haze * 1.3, above * 0.92 * ripple, rim);
+                                // The world above, through Snell's window: each ray bent away
+                                // from the vertical as it leaves the water (1.333 to 1), through
+                                // the surface's ripples, so that the whole sky and the banks are
+                                // squeezed into the window. What lies along the bent ray is found
+                                // on the screen: a point along it projected, its distance taken
+                                // from the depth there and tried again.
+                                let at = eye + direction * toSurface;
+                                let ripples = vec2f(
+                                    0.035 * sin(at.x * 3.1 + t * 1.7) + 0.020 * sin(at.z * 4.3 - t * 2.2 + at.x * 1.3),
+                                    0.035 * cos(at.z * 2.7 + t * 1.3) + 0.020 * cos(at.x * 3.9 + t * 2.4 - at.z * 1.1));
+                                let normal = normalize(vec3f(ripples.x, -1.0, ripples.y));
+                                let air = refract(direction, normal, 1.333);
+                                var above = properties.sky;
+                                if (dot(air, air) > 0.5) {
+                                    var reach = max(distance - toSurface, 2.0);
+                                    var uv = vec3f(0.0);
+                                    for (var k = 0; k < 3; k++) {
+                                        uv = onScreen(at + air * reach);
+                                        if (uv.z < 0.5 || any(uv.xy < vec2f(0.0)) || any(uv.xy > vec2f(1.0))) {
+                                            break;
+                                        }
+                                        reach = max(length(sceneAt(uv.xy, size) - at), 0.5);
+                                    }
+                                    let inside = uv.z > 0.5 && all(uv.xy >= vec2f(0.0)) && all(uv.xy <= vec2f(1.0));
+                                    if (inside) {
+                                        let far = textureLoad(fyrox_sceneDepth_tex, vec2i(uv.xy * size), 0);
+                                        if (linearDepth(far) < 399.0) {
+                                            above = textureSampleLevel(fyrox_sceneColor_tex, fyrox_sceneColor_samp, uv.xy, 0.0).rgb;
+                                        }
+                                    }
+                                }
+                                // Its rim, where the light leaving grazes the surface, fading
+                                // into the mirror round it (Fresnel), as the light nearly all
+                                // reflects there.
+                                let rim = smoothstep(WINDOW, WINDOW + 0.06, direction.y);
+                                colour = mix(haze * 1.3, above * 0.92, rim);
                             } else {
                                 // The surface mirroring the water under it.
                                 colour = haze * 0.8;

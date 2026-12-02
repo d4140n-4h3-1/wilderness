@@ -239,6 +239,8 @@ pub struct Weather {
     /// The meter square the eye was in when the water's levels round it were last told to the
     /// rain and snow's shader.
     water_square: Option<(i32, i32)>,
+    /// Whether the eye is under the water: then no rain or snow is drawn at all.
+    submerged: bool,
 }
 
 /// How many meter squares across the water's levels are told for, round the eye: the falling
@@ -276,6 +278,17 @@ impl Weather {
         let mut material = material.data_ref();
         material.set_property("water_levels", packed);
         material.set_property("water_grid", Vector3::new(corner.0 as f32, corner.1 as f32, 1.0));
+    }
+
+    /// Draws no rain or snow at all while the eye is `submerged`, under the water: there is none
+    /// to see down there, and what falls above is not seen through the surface as it is.
+    pub fn set_submerged(&mut self, graph: &mut Graph, submerged: bool) {
+        if submerged != self.submerged {
+            self.submerged = submerged;
+            if let Some((node, _)) = &self.falling {
+                graph[*node].set_visibility(self.kind != Kind::Clear && !submerged);
+            }
+        }
     }
 
     /// Keeps the rain and snow from falling under the roof `shelter` describes (see
@@ -405,7 +418,7 @@ impl Weather {
     /// Shows what this weather has falling, and hides it when nothing falls.
     fn show(&mut self, graph: &mut Graph) {
         if let Some((node, material)) = &self.falling {
-            graph[*node].set_visibility(self.kind != Kind::Clear);
+            graph[*node].set_visibility(self.kind != Kind::Clear && !self.submerged);
             let fall = match self.kind {
                 Kind::Snow => &SNOW,
                 _ => &RAIN,

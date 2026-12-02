@@ -922,6 +922,9 @@ impl Plugin for Wilderness {
         // Under the water, if the eye has gone under.
         if let Some(terrain) = &self.terrain {
             let level = terrain.water_at(eye.x, eye.z).map(|(level, _)| level);
+            if let Some(weather) = &mut self.weather {
+                weather.set_submerged(&mut scene.graph, level.is_some_and(|level| eye.y < level));
+            }
             let camera = &scene.graph[self.player.camera()];
             let view = [camera.look_vector(), -camera.side_vector(), camera.up_vector()].map(|v| v.try_normalize(f32::EPSILON).unwrap_or_else(Vector3::y));
             let light = match &lit {
