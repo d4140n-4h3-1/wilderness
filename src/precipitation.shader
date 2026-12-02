@@ -32,6 +32,11 @@
                 (name: "time", kind: Float(value: 0.0)),
                 // How many of the particles fall: 0 to 1.
                 (name: "amount", kind: Float(value: 1.0)),
+                // A roof nothing falls under: its middle along x and z, its turn about the
+                // vertical, and the height its ridge is measured from; its half-length and
+                // half-depth, its pitch and its ridge's height. A half-size of 0: none.
+                (name: "shelter", kind: Vector4(value: (0.0, 0.0, 0.0, 0.0))),
+                (name: "shelter_size", kind: Vector4(value: (0.0, 0.0, 0.0, 0.0))),
             ]),
             binding: 2
         ),
@@ -113,6 +118,17 @@
                     place += snow * 0.18 * vec3f(sin(t * 1.3 + phase), 0.0, cos(t * 1.1 + phase * 1.7));
                     let relative = (fract((place - eye) / size) - 0.5) * size;
                     let world = eye + relative;
+                    // None under the roof: there, below its slope.
+                    let roof = properties.shelter_size;
+                    if (roof.x > 0.0) {
+                        let d = world.xz - properties.shelter.xy;
+                        let turn = properties.shelter.z;
+                        let local = vec2f(d.x * cos(turn) - d.y * sin(turn), d.x * sin(turn) + d.y * cos(turn));
+                        let top = properties.shelter.w + roof.w - roof.z * abs(local.y);
+                        if (abs(local.x) <= roof.x && abs(local.y) <= roof.y && world.y < top) {
+                            return hidden();
+                        }
+                    }
                     // Faded out near the box's sides.
                     let edge = max(max(abs(relative.x) / (0.5 * size.x), abs(relative.y) / (0.5 * size.y)), abs(relative.z) / (0.5 * size.z));
                     var opacity = properties.shape.w * (1.0 - smoothstep(0.7, 1.0, edge));

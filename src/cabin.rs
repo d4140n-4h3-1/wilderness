@@ -17,7 +17,7 @@
 
 use crate::{random::Random, terrain::Terrain};
 use fyrox::{
-    core::algebra::{UnitQuaternion, Vector2, Vector3},
+    core::algebra::{UnitQuaternion, Vector2, Vector3, Vector4},
     graph::SceneGraph,
     resource::model::{ModelResource, ModelResourceExtension},
     scene::{
@@ -68,6 +68,14 @@ const FROM_WATER: f32 = 14.0;
 const MOST_RISE: f32 = 0.8;
 /// How far its footing is sunk into the levelled ground.
 const SUNK: f32 = 0.04;
+/// Its roof, in its own space, as plant_life's builder makes it: the eaves and rakes reach 3.46 m
+/// along it and 2.82 m across from its middle; the ridge stands at the eaves' 2.95 m plus the
+/// pitch times its half-depth 2.32 m, the pitch drawn first from the seed (0.595 for 42); and the
+/// shingles' tops lie about 0.15 m over the roof's line.
+const ROOF_HALF: Vector2<f32> = Vector2::new(3.46, 2.82);
+const ROOF_PITCH: f32 = 0.595;
+const RIDGE: f32 = 2.95 + ROOF_PITCH * 2.32;
+const SHINGLES: f32 = 0.15;
 
 /// Where the cabin stands.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -133,6 +141,22 @@ impl Cabin {
         }
         let t = crate::random::smoothstep(PAD, PAD + FEATHER, d);
         self.level + (land - self.level) * t
+    }
+
+    /// The top of its roof over `x`, `z`, if the roof is over it: nothing falls under it.
+    pub fn roof_over(&self, x: f32, z: f32) -> Option<f32> {
+        let p = self.local(x, z);
+        (p.x.abs() <= ROOF_HALF.x && p.y.abs() <= ROOF_HALF.y)
+            .then(|| self.level - SUNK + RIDGE + SHINGLES - ROOF_PITCH * p.y.abs())
+    }
+
+    /// The roof's place, for the rain and snow's shader: its middle along x and z, its turn, and
+    /// the height its ridge line is measured from; and its half-size, pitch and ridge.
+    pub fn shelter(&self) -> (Vector4<f32>, Vector4<f32>) {
+        (
+            Vector4::new(self.at.x, self.at.y, self.yaw, self.level - SUNK + SHINGLES),
+            Vector4::new(ROOF_HALF.x, ROOF_HALF.y, ROOF_PITCH, RIDGE),
+        )
     }
 
     /// Whether nothing grows at `x`, `z` but trees, which keep further off.
@@ -220,5 +244,35 @@ impl Cabin {
             None => Log::warn(format!("{LANTERN} has no Lantern point light node; it is unlit")),
         }
         root
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn it_stands_level_and_no_snow_lies_under_its_roof() {
+        let terrain = Terrain::new(crate::game::SEED);
+        let cabin = terrain.cabin.expect("the default world has its cabin");
+        let turn = UnitQuaternion::from_axis_angle(&Vector3::y_axis(), cabin.yaw);
+        let (low, high) = FOOTPRINT;
+        for (u, v) in [(low.x, low.y), (low.x, high.y), (high.x, low.y), (high.x, high.y), (0.0, 0.0)] {
+            let p = cabin.at + (turn * Vector3::new(u, 0.0, v)).xz();
+            assert!((terrain.height(p.x, p.y) - cabin.level).abs() < 1e-3, "the ground under it is not level at {p:?}");
+        }
+        // Over the middle of the room the roof is near its ridge; nothing grows there, and no
+        // snow lies there however long it falls.
+        let top = cabin.roof_over(cabin.at.x, cabin.at.y).expect("under the roof");
+        assert!(top > cabin.level + 4.0, "the roof's top {top} over {}", cabin.level);
+        assert!(terrain.bare(cabin.at.x, cabin.at.y, 0.0));
+        let corner = UnitQuaternion::from_axis_angle(&Vector3::y_axis(), cabin.yaw) * Vector3::new(3.3, 0.0, -2.7);
+        for at in [cabin.at, cabin.at + corner.xz()] {
+            let (readiness, _, thickness) = crate::snow::floor_at(&terrain, at.x, at.y, Vector3::y());
+            assert!(readiness < 1.0 - 0.98 && thickness == 0.0, "snow under the roof at {at:?}");
+        }
+        // Past the eaves it falls and lies again.
+        let out = UnitQuaternion::from_axis_angle(&Vector3::y_axis(), cabin.yaw) * Vector3::new(0.0, 0.0, -4.0);
+        assert!(cabin.roof_over(cabin.at.x + out.x, cabin.at.y + out.z).is_none());
     }
 }

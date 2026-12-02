@@ -110,6 +110,10 @@ fn floor_point(terrain: &Terrain, x: f32, z: f32) -> (Point, bool) {
 /// [`floor_at`], and whether `x`, `z` is by the water.
 fn floor_by_water(terrain: &Terrain, x: f32, z: f32, normal: Vector3<f32>) -> (f32, f32, f32, bool) {
     let ground = terrain.height(x, z);
+    // Under the cabin's roof none lies, however long it snows.
+    if terrain.cabin.is_some_and(|cabin| cabin.roof_over(x, z).is_some()) {
+        return (-1.0, ground, 0.0, false);
+    }
     let water = terrain.water_depth(x, z);
     let y = z;
     let mut patch = 0.63 + 0.21 * (1.6 * x + 0.6 * y + 0.7 * y.sin()).sin();

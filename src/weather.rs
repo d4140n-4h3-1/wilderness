@@ -238,6 +238,18 @@ pub struct Weather {
     loam: Option<(MaterialResource, Color)>,
 }
 
+impl Weather {
+    /// Keeps the rain and snow from falling under the roof `shelter` describes (see
+    /// `Cabin::shelter`).
+    pub fn shelter_under(&self, (place, size): (Vector4<f32>, Vector4<f32>)) {
+        if let Some((_, material)) = &self.falling {
+            let mut material = material.data_ref();
+            material.set_property("shelter", place);
+            material.set_property("shelter_size", size);
+        }
+    }
+}
+
 impl PartialEq for Weather {
     fn eq(&self, other: &Self) -> bool {
         self.kind == other.kind

@@ -378,6 +378,10 @@ impl Wilderness {
             self.sky = Sky::build(&mut scene, self.player.camera());
         }
         self.weather = Some(Weather::build(&mut scene, self.player.camera(), crate::weather::Kind::from_env()));
+        // Nothing falls inside the cabin.
+        if let (Some(weather), Some(cabin)) = (&self.weather, self.terrain.as_ref().and_then(|t| t.cabin)) {
+            weather.shelter_under(cabin.shelter());
+        }
         // WILDERNESS_VIEW=<yaw>,<pitch> starts the view turned so, in degrees (pitch down), for
         // screenshots taken the same way each time.
         if let Some((yaw, pitch)) = std::env::var("WILDERNESS_VIEW").ok().and_then(|view| {
