@@ -349,8 +349,10 @@ impl Water {
             // (Its bed's gravel only under its level water, not under its drop.)
             surfaces.push(stream.corners());
             if channel.current == Current::Upper {
-                // Its ripples fading in its shallows by the shore (plant_life 76a79b1).
+                // Its ripples fading in its shallows by the shore (plant_life 76a79b1); and its
+                // water, and its falls', coloured as plant_life's (`upper_water_tint`).
                 material.data_ref().set_property("shoreRipple", 1.0f32);
+                material.data_ref().set_property("depthTint", 1.0f32);
             }
             let mut stream = stream;
             let mut drawn = None;
@@ -407,9 +409,27 @@ impl Water {
         // The river is told of every junction (the shader takes eight).
         river_material.data_ref().set_property("confluences", junctions.iter().take(8).copied().collect::<Vec<_>>());
         river_material.data_ref().set_property("extinction", FRESHWATER);
+        // Fern River's water coloured as plant_life's (its "Water depth tint").
+        river_material.data_ref().set_property("depthTint", 2.0f32);
         river.build(scene, terrain.channels[0].name, &river_material);
         ribbons.push(Ribbon::new(&river, river_material, RIVER_ROLL));
         surfaces.insert(0, river.corners());
+        // The falls' frame, for its curtain to know how far down it and across it each place is.
+        if let Some(upper) = terrain.channels.iter().find(|c| c.falls) {
+            let top = upper.water(upper.points.len() - 1);
+            let drop = top - (crate::terrain::RIVER_WATER + 0.026);
+            let frame = Vector4::new(crate::terrain::FALL_X, top, drop, crate::terrain::FALL_WIDTH);
+            let spread = crate::falls::spread(drop);
+            let (low, high) = crate::falls::mist_bounds();
+            for ribbon in &ribbons {
+                let mut material = ribbon.material.data_ref();
+                material.set_property("fallsFrame", frame);
+                material.set_property("fallsSpread", spread);
+                material.set_property("mistMin", low);
+                material.set_property("mistMax", high);
+                material.set_property("mistDensity", crate::falls::MIST_DENSITY);
+            }
+        }
         Self { ribbons, elapsed: 0.0, rings: 0.0, rain_clock: 0.0, surfaces }
     }
 
@@ -427,6 +447,18 @@ impl Water {
     /// Moves the water on by `dt` seconds, lit as `lights` say, hazed as `scene`'s fog is now;
     /// seen from `eye`, and the one moving thing that may stand in it lying within `wading` (least
     /// corner and most), rippling round it as round the rocks.
+    /// The falls' mist as it is now - `time` it has drifted for, lit by `light` (the sky's, as
+    /// the falls are) - for the water in it or behind it to be seen through it: the water is drawn
+    /// after the mist, and gives no depth for the mist to stop at.
+    pub fn set_mist(&self, time: f32, light: fyrox::core::color::Color) {
+        let lit = light.srgb_to_linear_f32();
+        for ribbon in &self.ribbons {
+            let mut material = ribbon.material.data_ref();
+            material.set_property("mistTime", time);
+            material.set_property("mistLight", Vector3::new(lit.x, lit.y, lit.z));
+        }
+    }
+
     pub fn update(&mut self, scene: &Scene, lights: &Lights, eye: Vector3<f32>, wading: (Vector3<f32>, Vector3<f32>), dt: f32) {
         self.elapsed = (self.elapsed + dt) % FLOW_CLOCK;
         self.rings = (self.rings + dt * CONTACT_RINGS).rem_euclid(1.0);

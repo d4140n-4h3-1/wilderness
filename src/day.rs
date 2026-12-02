@@ -39,13 +39,21 @@ const MOON: Color = Color::opaque(170, 190, 235);
 const MOON_STRENGTH: f32 = 0.12;
 
 /// By the sun's elevation in degrees: the light in the shade, the haze and the sky.
+///
+/// By day the shade is lit as plant_life's Fern Falls lights it: its Hosek-Wilkie sky (turbidity
+/// 3.75, strength 0.82) gives a level white surface a radiance of (0.047, 0.064, 0.092), linear -
+/// sRGB (61, 72, 85) - against its sun's 2.45 (see [`SUN_POWER`]): measured in Blender, the sun
+/// some six times the shade, the shade blue. (Before, a grey sky four times as bright, and a sun
+/// at 1, lit the land nearly as much in shade as in the sun.) At sunset, as much less.
 const AMBIENT: [(f32, Color); 5] = [
     (-14.0, Color::opaque(10, 14, 26)),
     (-6.0, Color::opaque(40, 50, 80)),
-    (2.0, Color::opaque(110, 100, 112)),
-    (15.0, Color::opaque(128, 136, 146)),
-    (90.0, Color::opaque(128, 136, 146)),
+    (2.0, Color::opaque(52, 47, 54)),
+    (15.0, Color::opaque(61, 72, 85)),
+    (90.0, Color::opaque(61, 72, 85)),
 ];
+/// How strong the sun is, by day: plant_life's Fern Falls sun (strength 2.45).
+pub const SUN_POWER: f32 = 2.45;
 const HAZE: [(f32, Color); 5] = [
     (-14.0, Color::opaque(12, 16, 28)),
     (-6.0, Color::opaque(50, 60, 92)),
@@ -200,7 +208,7 @@ impl Day {
         // in: between, both are dark, so the light turns round unseen.
         let (toward, color, strength) = if elevation > -6.0 {
             let high = smoothstep(0.0, 20.0, elevation);
-            (toward_sun, lerp(SUN_LOW, SUN_HIGH, high), smoothstep(-3.0, 5.0, elevation))
+            (toward_sun, lerp(SUN_LOW, SUN_HIGH, high), SUN_POWER * smoothstep(-3.0, 5.0, elevation))
         } else {
             (-toward_sun, MOON, MOON_STRENGTH * smoothstep(6.0, 14.0, -elevation))
         };
@@ -339,7 +347,7 @@ mod tests {
         let day = at(6, 21, 15.0);
         let lit = day.lighting();
         assert!((lit.rotation * Vector3::y() - toward_sun(15.0, day.day_of_year())).norm() < 1e-4);
-        assert_eq!(lit.strength, 1.0);
+        assert_eq!(lit.strength, SUN_POWER);
         let night = at(6, 21, 0.5);
         let dark = night.lighting();
         assert!((dark.rotation * Vector3::y() + toward_sun(0.5, night.day_of_year())).norm() < 1e-4);

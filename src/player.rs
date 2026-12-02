@@ -95,6 +95,7 @@ impl Player {
         .with_z_far(VIEW)
         // Seeing as a camera does: adapting to the light (see `grade.rs`).
         .with_exposure(crate::grade::EXPOSURE)
+        .with_tone_mapping(crate::grade::TONE_MAPPING)
         .with_hdr_adaptation_speed(crate::grade::ADAPTATION)
         .build(graph)
         .to_base();
@@ -145,6 +146,15 @@ impl Player {
         let body = &mut graph[self.body];
         body.local_transform_mut().set_position(feet + Vector3::new(0.0, TO_FEET, 0.0));
         body.set_lin_vel(Vector3::zeros());
+    }
+
+    /// Holds the eye at `eye`, wherever that is, in the air too: for screenshots taken from where
+    /// a camera in plant_life's scenes stands (WILDERNESS_EYE).
+    pub fn hold_eye(&mut self, graph: &mut Graph, eye: Vector3<f32>) {
+        let body = &mut graph[self.body];
+        body.local_transform_mut().set_position(eye - Vector3::new(0.0, TO_EYES, 0.0));
+        body.set_lin_vel(Vector3::zeros());
+        body.set_gravity_scale(0.0);
     }
 
     /// Which way the player looks, and which way is to their right, in the world. (The view is

@@ -8,7 +8,8 @@
 //! on, to measure what moving costs (the stats give each second's longest frame);
 //! WILDERNESS_RT=0 draws shadows from shadow maps rather than tracing them, and
 //! WILDERNESS_HARD_SHADOWS=1 traces them with sharp edges; WILDERNESS_STATS=1 logs frame times;
-//! WILDERNESS_VIEW=<yaw>,<pitch> starts the view turned so, in degrees; WILDERNESS_YOCTITE_VIEW=1
+//! WILDERNESS_VIEW=<yaw>,<pitch> starts the view turned so, in degrees; WILDERNESS_EYE=<x>,<y>,<z>
+//! holds the eye there, in the air too, for screenshots; WILDERNESS_YOCTITE_VIEW=1
 //! shows Yoctite's clusters (=cpu chooses them on the CPU); the forest is drawn with Yoctite and
 //! lit with Candelite unless WILDERNESS_CANDELITE=0 (Yoctite alone) or WILDERNESS_YOCTITE=0 (neither:
 //! the renderer draws it) - or a graphics card that cannot run them, which turns them off by itself

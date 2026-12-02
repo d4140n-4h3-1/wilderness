@@ -22,6 +22,11 @@
 //    through its path it starts (y: 1 + 10 x radius + that); the position where it leaves the lip,
 //    the normal its speed then; the tangent its speed after its first touch, and when that is.
 //    Two arcs under gravity, again and again, swelling in and shrinking out at either end.
+// 4. The fine spray off the falling sheet (the Wilderness's own: a fall this tall throws it off
+//    all down its face): each droplet a quad, its corners the signs of its texture coordinates;
+//    its normal three numbers of its own (how far down the sheet it leaves, and across, and when).
+//    It leaves the sheet's face as fast as the water there, thrown out and aside, falls under
+//    gravity for a second or so and is born again; never under the river's water.
 (
     name: "WildernessFalls",
 
@@ -37,6 +42,11 @@
                 (name: "light", kind: Vector3(value: (0.5, 0.5, 0.5))),
                 // The curtain's width and height, in meters; how opaque the spray is at most.
                 (name: "shape", kind: Vector4(value: (3.8, 30.0, 0.16, 0.0))),
+                // The falls for its fine spray: its middle along x, its lip's height and place
+                // along z, and how fast the water leaves the lip, out from the cliff; how much wider
+                // it spreads by its foot, and the river's water.
+                (name: "lip", kind: Vector4(value: (0.0, 30.0, 0.0, 1.0))),
+                (name: "sheet", kind: Vector4(value: (0.0, 0.0, 0.0, 0.0))),
             ]),
             binding: 2
         ),
@@ -97,6 +107,45 @@
                     output.sheet = normal.xy;
                     if (properties.mode < 1.5) {
                         output.position = fyrox_cameraData.viewProjectionMatrix * vec4f(position, 1.0);
+                        return output;
+                    }
+                    if (properties.mode > 3.5) {
+                        // A fine droplet: where on the sheet it left, and when.
+                        let lip = properties.lip;
+                        let drop = properties.shape.y;
+                        let width = properties.shape.x;
+                        let life = 0.7 + 0.6 * fract(normal.z * 7.13);
+                        let cycle = properties.time / life + normal.z;
+                        let age = fract(cycle) * life;
+                        // Born again somewhere else each time round.
+                        let round = floor(cycle);
+                        let down = mix(0.2, 1.0, fract(normal.x + round * 0.618));
+                        let elapsed = sqrt(2.0 * down * drop / 9.81);
+                        let spread = 1.0 + properties.sheet.x * down * down;
+                        let across = (fract(normal.y + round * 0.414) - 0.5) * width * spread * 1.1;
+                        let leaves = vec3f(lip.x + across, lip.y - down * drop, lip.z - lip.w * elapsed - 0.1);
+                        // As fast as the water there, and thrown out and aside.
+                        let kick = vec3f((fract(normal.y * 13.7 + round * 0.31) - 0.5) * 2.4,
+                                         (fract(normal.x * 5.3 + round * 0.77) - 0.3) * 1.5,
+                                         -(0.6 + 2.2 * fract(normal.z * 3.9 + round * 0.53)));
+                        let velocity = vec3f(0.0, -9.81 * elapsed, -lip.w) * 0.85 + kick;
+                        var place = leaves + velocity * age - vec3f(0.0, 4.905 * age * age, 0.0);
+                        let swell = clamp(age / 0.08, 0.0, 1.0) * clamp((life - age) / 0.15, 0.0, 1.0)
+                                  * select(1.0, 0.0, place.y < properties.sheet.y);
+                        let eye = fyrox_cameraData.position;
+                        let view = normalize(eye - place);
+                        var side = cross(vec3f(0.0, 1.0, 0.0), view);
+                        if (length(side) < 1e-4) {
+                            side = vec3f(1.0, 0.0, 0.0);
+                        }
+                        side = normalize(side);
+                        let up = normalize(cross(view, side));
+                        let millimeters = 1.5 + 3.0 * fract(normal.x * 17.3);
+                        let radius = max(millimeters * 0.001, 0.0011 * length(eye - place)) * swell;
+                        let corner = place + (side * sign(uv.x) + up * sign(uv.y)) * radius;
+                        output.position = fyrox_cameraData.viewProjectionMatrix * vec4f(corner, 1.0);
+                        output.uv = vec2f(sign(uv.x), sign(uv.y));
+                        output.life = vec2f(1.0, age / life);
                         return output;
                     }
                     if (properties.mode > 2.5) {
@@ -230,7 +279,9 @@
                         if (r > 1.0) {
                             discard;
                         }
-                        return vec4f(vec3f(0.76, 0.88, 0.88) * light * 1.5, 0.85 * (1.0 - smoothstep(0.6, 1.0, r)));
+                        // (The fine spray fainter: so many, and so small.)
+                        let opacity = select(0.85, 0.5, properties.mode > 3.5);
+                        return vec4f(vec3f(0.76, 0.88, 0.88) * light * 1.5, opacity * (1.0 - smoothstep(0.6, 1.0, r)));
                     }
                     // The spray: a soft puff, wisps in it, fading in and out over its life.
                     let r = length(uv);

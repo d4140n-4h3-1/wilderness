@@ -37,6 +37,21 @@ use fyrox::{
 use std::f32::consts::{PI, TAU};
 
 const SHADER: &str = include_str!("falls.shader");
+const MIST_SHADER: &str = include_str!("mist.shader");
+/// The mist's box: its middle from where the curtain lands, and how far it reaches either way
+/// (along the cliff, up, out from it), in meters - the prototype's (0.33, 1.14, 0.53 out; 4.5,
+/// 1.52, 2.65), twice as long and wide and three times as tall for a falls 3.5 times as high; and
+/// how dense it is at most, a meter: the prototype's 3.4, thinned to a tenth through a box so
+/// much deeper (at a third, it saturated into a hard-edged white cloud seen from across the river).
+const MIST_MIDDLE: Vector3<f32> = Vector3::new(0.66, 3.42, -1.06);
+const MIST_REACH: Vector3<f32> = Vector3::new(9.0, 4.56, 5.3);
+pub const MIST_DENSITY: f32 = 0.34;
+
+/// The mist's box, least corner and most, round where the curtain lands.
+pub fn mist_bounds() -> (Vector3<f32>, Vector3<f32>) {
+    let landing = Vector3::new(terrain::FALL_X, terrain::RIVER_WATER + 0.026, terrain::cliff_z(terrain::FALL_X) - terrain::landing_out());
+    (landing + MIST_MIDDLE - MIST_REACH, landing + MIST_MIDDLE + MIST_REACH)
+}
 
 /// How many patches of whitewater lie downstream of where it lands, as the prototype's; and how
 /// much further they spread than its, for a fall eight times as high.
@@ -44,8 +59,17 @@ const FOAM_PATCHES: usize = 91;
 const FOAM_SPREAD: f32 = 1.5;
 /// How thick the sheet of falling water is, at most (the prototype's solidified sheet).
 const SHEET: f32 = 0.32;
-/// How many puffs of spray rise off it.
-const SPRAY: usize = 140;
+/// How far plant_life's prototype's curtain falls, from its lip to its river, in meters: its
+/// shapes are drawn for that, and here are scaled by how much further this one falls.
+const PROTOTYPE_DROP: f32 = 8.6;
+/// How much wider the curtain spreads by its foot, for each prototype's drop it falls: a sheet
+/// this tall loosens and fans out as it breaks up in the air.
+const SPREAD: f32 = 0.07;
+/// How much wider than at its lip a curtain falling `drop` meters is at its foot, as a share.
+pub fn spread(drop: f32) -> f32 {
+    SPREAD * (drop / PROTOTYPE_DROP - 1.0).max(0.0)
+}
+
 /// How opaque a puff of spray is, at most.
 const SPRAY_OPACITY: f32 = 0.06;
 /// How many drops of spray come off the lip, as the prototype's.
@@ -128,12 +152,14 @@ impl Falls {
         let mut drawn = vec![("Waterfall spray drops", 3.0, spray_paths(terrain, top, landing.z, seed))];
         if !terrain::RIVER_DROP {
             drawn.push(("Waterfall foam", 1.0, foam(landing, seed)));
-            drawn.push(("Waterfall spray", 2.0, spray(landing)));
         }
+        drawn.push(("Waterfall fine spray", 4.0, fine_spray(seed, top, landing)));
         for (name, mode, data) in drawn {
             let mut material = Material::from_shader(shader.clone());
             material.set_property("mode", mode);
             material.set_property("shape", Vector4::new(terrain::FALL_WIDTH, top - bottom, SPRAY_OPACITY, 0.0));
+            material.set_property("lip", Vector4::new(terrain::FALL_X, top, terrain::cliff_z(terrain::FALL_X), terrain::launch_speed()));
+            material.set_property("sheet", Vector4::new(spread(top - bottom), bottom, 0.0, 0.0));
             let material = MaterialResource::new_ok(Uuid::new_v4(), ResourceKind::Embedded, material);
             let node = MeshBuilder::new(BaseBuilder::new().with_name(name).with_cast_shadows(false))
                 .with_surfaces(vec![SurfaceBuilder::new(SurfaceResource::new_embedded(data)).with_material(material.clone()).build()])
@@ -143,6 +169,24 @@ impl Falls {
             parts.push((node, material));
         }
         let _ = bottom;
+        // The mist over where it lands: a box the mist's shader marches through.
+        match Shader::from_string(MIST_SHADER) {
+            Ok(mist) => {
+                let (low, high) = mist_bounds();
+                let mut material = Material::from_shader(ShaderResource::new_ok(Uuid::new_v4(), ResourceKind::Embedded, mist));
+                material.set_property("boxMin", low);
+                material.set_property("boxMax", high);
+                material.set_property("density", MIST_DENSITY);
+                let material = MaterialResource::new_ok(Uuid::new_v4(), ResourceKind::Embedded, material);
+                let node = MeshBuilder::new(BaseBuilder::new().with_name("Waterfall mist").with_cast_shadows(false))
+                    .with_surfaces(vec![SurfaceBuilder::new(SurfaceResource::new_embedded(mist_box(low, high))).with_material(material.clone()).build()])
+                    .with_render_path(RenderPath::Forward)
+                    .build(graph)
+                    .to_base();
+                parts.push((node, material));
+            }
+            Err(error) => Log::err(format!("The waterfall's mist shader would not build: {error:?}; there is no mist")),
+        }
         Log::info(format!(
             "Fern Falls: {:.1} m from its lip into the river in {:.2} s, {:.1} m out from the cliff, leaving the lip at {:.1} m/s",
             top - bottom,
@@ -151,6 +195,11 @@ impl Falls {
             terrain::launch_speed()
         ));
         Self { parts, time: 0.0 }
+    }
+
+    /// Seconds gone by, which the mist drifts by.
+    pub fn time(&self) -> f32 {
+        self.time
     }
 
     /// Moves the water on by `dt` seconds, lit by `light` (the sky's).
@@ -327,6 +376,8 @@ pub fn curtain(terrain: &Terrain, top: f32, bottom: f32, landing: f32) -> (Vec<C
     let (columns, falling, approach) = (96usize, 160usize, 12usize);
     let rows = falling + approach;
     let fall_time = (2.0 * (top - bottom) / terrain::GRAVITY).sqrt();
+    // How many of the prototype's drops this one falls: its edges fray as far, for its height.
+    let scale = (top - bottom) / PROTOTYPE_DROP;
     let shores: Vec<(f32, f32)> =
         (0..=approach).map(|k| terrain.upper_shores(terrain::JOIN_DISTANCE * (approach - k) as f32 / approach as f32)).collect();
     let outward = |u: f32, x: f32| (terrain::cliff_z(x) - landing + terrain::curtain_bow(u)) / fall_time;
@@ -344,8 +395,10 @@ pub fn curtain(terrain: &Terrain, top: f32, bottom: f32, landing: f32) -> (Vec<C
         let t = r / falling as f32;
         let swell = (PI * t).sin();
         let edge = (2.0 * u - 1.0).abs().powi(5);
-        let mut across = (u - 0.5) * terrain::FALL_WIDTH * (1.0 - 0.045 * swell + 0.035 * t);
-        across += edge * t * (0.075 * (33.0 * t + 8.0 * u).sin() + 0.045 * (75.0 * t - 18.0 * u).sin());
+        // (Spreading as it falls further than the prototype's, by the square of how far down.)
+        let spread = 1.0 + spread(top - bottom) * t * t;
+        let mut across = (u - 0.5) * terrain::FALL_WIDTH * (1.0 - 0.045 * swell + 0.035 * t) * spread;
+        across += scale * edge * t * (0.075 * (33.0 * t + 8.0 * u).sin() + 0.045 * (75.0 * t - 18.0 * u).sin());
         let x = terrain::FALL_X + across;
         let ridge = 0.049 * (43.0 * u + 7.0 * t + 2.0 * (6.0 * t + 9.0 * u).sin()).sin()
             + 0.025 * (107.0 * u - 15.0 * t + 3.0 * (19.0 * u + t * 4.0).sin()).sin()
@@ -479,26 +532,43 @@ fn foam(landing: Vector3<f32>, seed: u64) -> SurfaceData {
 
 /// The spray rising off the foot of the fall at `landing`: quads, each round its own middle (see
 /// `falls.shader`).
-fn spray(landing: Vector3<f32>) -> SurfaceData {
-    let mut random = Random(0xfa11_5_5b7a);
-    let mut vertices = Vec::with_capacity(SPRAY * 4);
-    let mut triangles = Vec::with_capacity(SPRAY * 2);
-    for _ in 0..SPRAY {
-        // Through the prototype's plume, half again as big: its middle a little downstream and
-        // out of where the water lands.
-        let middle = landing
-            + Vector3::new(0.33, 1.14, -0.53)
-            + Vector3::new(random.between(-4.5, 4.5), random.between(-1.0, 1.52), random.between(-2.65, 2.65)) * 1.5;
-        let own = Vector3::new(random.between(0.7, 1.7), random.unit(), random.between(4.0, 8.0));
+/// How many fine droplets the falling sheet throws off at a time.
+const FINE_SPRAY: usize = 4000;
+
+/// The fine spray: a quad for each droplet, its corners the signs of its texture coordinates, its
+/// normal three numbers of its own (see `falls.shader`, mode 4). Its places, which the shader does
+/// not use, spread over the falls from its lip (`top`) to past where it lands (`landing`), so that
+/// the mesh's bounds hold the spray and it is not left out when its first corner is out of view.
+fn fine_spray(seed: u64, top: f32, landing: Vector3<f32>) -> SurfaceData {
+    let mut random = Random(seed ^ 0xf1e5_9a7);
+    let mut vertices = Vec::with_capacity(FINE_SPRAY * 4);
+    let mut triangles = Vec::with_capacity(FINE_SPRAY * 2);
+    for _ in 0..FINE_SPRAY {
+        let own = Vector3::new(random.unit(), random.unit(), random.unit());
+        let place = Vector3::new(
+            landing.x + random.between(-6.0, 6.0),
+            random.between(landing.y, top + 1.0),
+            random.between(landing.z - 8.0, terrain::cliff_z(terrain::FALL_X) + 0.5),
+        );
         let first = vertices.len() as u32;
         for corner in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
-            vertices.push(vertex(middle, Vector2::new(corner.0, corner.1), own));
+            vertices.push(vertex(place, Vector2::new(corner.0, corner.1), own));
         }
         triangles.push(TriangleDefinition([first, first + 1, first + 2]));
         triangles.push(TriangleDefinition([first, first + 2, first + 3]));
     }
     surface(vertices, triangles)
 }
+
+/// The mist's box, from its least corner `low` to its most `high`: its six faces.
+fn mist_box(low: Vector3<f32>, high: Vector3<f32>) -> SurfaceData {
+    let corner = |k: usize| Vector3::new(if k & 1 == 0 { low.x } else { high.x }, if k & 2 == 0 { low.y } else { high.y }, if k & 4 == 0 { low.z } else { high.z });
+    let vertices = (0..8).map(|k| vertex(corner(k), Vector2::zeros(), Vector3::y())).collect();
+    let faces = [[0, 2, 3, 1], [4, 5, 7, 6], [0, 1, 5, 4], [2, 6, 7, 3], [0, 4, 6, 2], [1, 3, 7, 5]];
+    let triangles = faces.iter().flat_map(|[a, b, c, d]| [TriangleDefinition([*a, *b, *c]), TriangleDefinition([*a, *c, *d])]).collect();
+    surface(vertices, triangles)
+}
+
 
 #[cfg(test)]
 mod tests {

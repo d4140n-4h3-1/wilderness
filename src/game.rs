@@ -67,8 +67,9 @@ use fyrox::{graph::SceneGraph, material::MaterialResourceExtension};
 /// and the falls' spray, as plant_life's Fern Falls seed does. (Seeds 4380, 4415, 4616, 4373 and
 /// 4451 grow forests of their own, each with its cabin, round the same falls with WILDERNESS_SEED.)
 pub const SEED: u64 = 4339;
-/// Light from the sky on the side of things the sun is not on.
-const AMBIENT: Color = Color::opaque(128, 136, 146);
+/// Light from the sky on the side of things the sun is not on: plant_life's Fern Falls sky's, as
+/// the day's (see `day.rs`).
+const AMBIENT: Color = Color::opaque(61, 72, 85);
 /// The sun: warm, in the afternoon.
 const SUN: Color = Color::opaque(255, 244, 222);
 /// The sun's height over the horizon, and its bearing, in degrees.
@@ -78,11 +79,12 @@ const SUN_BEARING: f32 = 35.0;
 /// traced (see `main.rs`). The engine's own (5, 25, 64 m) spread the last map so thin that its
 /// edges step; further than 80 m costs more draws than the haze lets a shadow show.
 const SHADOW_CASCADES: [f32; 3] = [8.0, 30.0, 80.0];
-/// A light blue haze, which hides the edge of the forest.
+/// A light blue haze, which hides the edge of the forest: faint, from 45 m - plant_life's air is
+/// clear (at 0.012 from 20 m, the haze greyed the cliff and whited out all past 30 m).
 const HAZE: Fog = Fog {
     color: Color::opaque(178, 192, 204),
-    density: 0.012,
-    start: 20.0,
+    density: 0.004,
+    start: 45.0,
     base_height: 0.0,
     height_falloff: 0.02,
     sky_opacity: 0.0,
@@ -469,7 +471,7 @@ impl Wilderness {
             scene.rendering_options.ambient_lighting_color = crate::weather::tinted(AMBIENT, [overcast.ambient; 3]);
             let light = scene.graph[self.sun].base_light_mut();
             light.set_color(crate::weather::tinted(SUN, overcast.sun_tint));
-            light.set_intensity(overcast.sun);
+            light.set_intensity(overcast.sun * crate::day::SUN_POWER);
             return;
         };
         day.advance(ctx.dt);
@@ -744,6 +746,13 @@ fn model_height(model: &ModelResource) -> f32 {
     (high - low).max(0.0)
 }
 
+/// Where WILDERNESS_EYE=<x>,<y>,<z> holds the eye, if it is set.
+fn held_eye() -> Option<Vector3<f32>> {
+    let eye = std::env::var("WILDERNESS_EYE").ok()?;
+    let mut parts = eye.split(',').map(|p| p.trim().parse::<f32>().ok());
+    Some(Vector3::new(parts.next()??, parts.next()??, parts.next()??))
+}
+
 /// Whether the plants sway: unless WILDERNESS_WIND=0.
 fn wind_blows() -> bool {
     std::env::var("WILDERNESS_WIND").as_deref() != Ok("0")
@@ -874,6 +883,11 @@ impl Plugin for Wilderness {
             terrain.water_at(feet.x, feet.z)
         });
         self.player.update(&mut scene.graph, water, ctx.dt);
+        // WILDERNESS_EYE=<x>,<y>,<z> holds the eye there, in the air too, for screenshots taken
+        // from where plant_life's cameras stand.
+        if let Some(eye) = held_eye() {
+            self.player.hold_eye(&mut scene.graph, eye);
+        }
         // Fallen through the ground, or off the world's edge: caught, and put back on the ground
         // at the nearest place within it - else they would fall forever.
         if let Some(terrain) = &self.terrain {
@@ -976,6 +990,7 @@ impl Plugin for Wilderness {
             }
             weather.update(push, sky, ctx.dt);
             self.falls.update(sky, ctx.dt);
+            self.water.set_mist(self.falls.time(), sky);
         }
         if let Some(terrain) = &self.terrain {
             let velocity = self.player.velocity(&scene.graph);
