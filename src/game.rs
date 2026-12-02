@@ -968,6 +968,9 @@ impl Plugin for Wilderness {
         if let Some(weather) = &mut self.weather {
             let push = self.wind.as_ref().map_or(Vector2::zeros(), |wind| wind.at(eye.x, eye.z));
             let sky = lit.as_ref().map_or_else(|| crate::weather::greyed(HAZE.color, weather.kind().overcast().grey), |lit| lit.haze);
+            if let Some(terrain) = &self.terrain {
+                weather.see_water(eye, |x, z| terrain.water_at(x, z).map(|(level, _)| level));
+            }
             weather.update(push, sky, ctx.dt);
             self.falls.update(sky, ctx.dt);
         }

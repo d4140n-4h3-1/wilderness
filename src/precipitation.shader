@@ -37,6 +37,11 @@
                 // half-depth, its pitch and its ridge's height. A half-size of 0: none.
                 (name: "shelter", kind: Vector4(value: (0.0, 0.0, 0.0, 0.0))),
                 (name: "shelter_size", kind: Vector4(value: (0.0, 0.0, 0.0, 0.0))),
+                // The water's level over a grid of meter squares round the eye, 18 by 18, four to
+                // an entry, row after row along z (very low where there is none): nothing is
+                // drawn under it. And the grid's corner along x and z, and 1 once it is set.
+                (name: "water_levels", kind: Vector4Array(value: [], max_len: 81)),
+                (name: "water_grid", kind: Vector3(value: (0.0, 0.0, 0.0))),
             ]),
             binding: 2
         ),
@@ -127,6 +132,17 @@
                         let top = properties.shelter.w + roof.w - roof.z * abs(local.y);
                         if (abs(local.x) <= roof.x && abs(local.y) <= roof.y && world.y < top) {
                             return hidden();
+                        }
+                    }
+                    // None under the water: it has fallen in. (The water writes no depth, so
+                    // what is under it would show through it, and all round the eye under it.)
+                    if (properties.water_grid.z > 0.5) {
+                        let square = floor(world.xz - properties.water_grid.xy);
+                        if (all(square >= vec2f(0.0)) && all(square < vec2f(18.0))) {
+                            let k = u32(square.y) * 18u + u32(square.x);
+                            if (world.y < properties.water_levels[k / 4u][k % 4u]) {
+                                return hidden();
+                            }
                         }
                     }
                     // Faded out near the box's sides.

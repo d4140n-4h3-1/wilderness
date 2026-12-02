@@ -236,9 +236,48 @@ pub struct Weather {
     snow_hours: f32,
     /// The loam, and its own colour, to wet in the rain.
     loam: Option<(MaterialResource, Color)>,
+    /// The meter square the eye was in when the water's levels round it were last told to the
+    /// rain and snow's shader.
+    water_square: Option<(i32, i32)>,
 }
 
+/// How many meter squares across the water's levels are told for, round the eye: the falling
+/// box's 16 m and a square over, whichever square within its own the eye stands in.
+const WATER_GRID: usize = 18;
+
 impl Weather {
+    /// Keeps the rain and snow from being drawn under the water round `eye`: `level` is the
+    /// water's level at a place (x, z), if there is water there. Looked at again only when the
+    /// eye has moved into another meter square.
+    pub fn see_water(&mut self, eye: Vector3<f32>, level: impl Fn(f32, f32) -> Option<f32>) {
+        let square = (eye.x.floor() as i32, eye.z.floor() as i32);
+        if self.water_square == Some(square) {
+            return;
+        }
+        let Some((_, material)) = &self.falling else {
+            return;
+        };
+        self.water_square = Some(square);
+        let half = (WATER_GRID / 2) as i32;
+        let corner = (square.0 - half, square.1 - half);
+        // Each square's water at its highest of its middle and corners, so that a square
+        // reaching from the bank out over the water keeps what falls into it out of it.
+        let mut levels = vec![-1.0e6f32; WATER_GRID * WATER_GRID];
+        for j in 0..WATER_GRID {
+            for i in 0..WATER_GRID {
+                let (x, z) = ((corner.0 + i as i32) as f32, (corner.1 + j as i32) as f32);
+                let at = [(0.5, 0.5), (0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0)];
+                if let Some(highest) = at.iter().filter_map(|(u, v)| level(x + u, z + v)).reduce(f32::max) {
+                    levels[j * WATER_GRID + i] = highest;
+                }
+            }
+        }
+        let packed: Vec<Vector4<f32>> = levels.chunks(4).map(|c| Vector4::new(c[0], c[1], c[2], c[3])).collect();
+        let mut material = material.data_ref();
+        material.set_property("water_levels", packed);
+        material.set_property("water_grid", Vector3::new(corner.0 as f32, corner.1 as f32, 1.0));
+    }
+
     /// Keeps the rain and snow from falling under the roof `shelter` describes (see
     /// `Cabin::shelter`).
     pub fn shelter_under(&self, (place, size): (Vector4<f32>, Vector4<f32>)) {
