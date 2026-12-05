@@ -890,13 +890,16 @@
                     // up; and the falling water's air covering most of what is left.
                     let levelDepth = sceneGap * clamp(abs(viewDir.y), 0.12, 1.0);
                     let fallen = sqrt(clamp(fallingDepth / max(properties.fallsFrame.z, 0.01), 0.0, 1.0));
-                    // (The depth over the lip across it: the upper river's parabolic profile,
-                    // nothing at its banks; then plant_life fd335b4's `falling_thickness`, strands
-                    // of water gathering down both flanks once airborne.)
+                    // (The depth over the lip across it: this upper river's, which is still half
+                    // as deep at its steep banks as in its middle (plant_life's pinches out to
+                    // nothing there, and a curtain that thin at its edges showed only its side
+                    // walls, as lines apart from it); then plant_life fd335b4's
+                    // `falling_thickness`, strands of water gathering down both flanks once
+                    // airborne.)
                     // (Across it as wide as it has spread by here.)
                     let spreadWidth = properties.fallsFrame.w * (1.0 + properties.fallsSpread * fallen * fallen * fallen * fallen);
                     let acrossLip = clamp(2.0 * acrossFall / max(spreadWidth, 0.01), -1.0, 1.0);
-                    let lipHere = properties.lipDepth * (1.0 - acrossLip * acrossLip);
+                    let lipHere = properties.lipDepth * (1.0 - 0.5 * acrossLip * acrossLip);
                     let strand = smoothstep(0.0, 0.13, fallen);
                     let sheetDepth = max(lipHere / sqrt(1.0 + 16.0 * fallen * fallen),
                                          0.018 + strand * (0.125 + 0.055 * sin(3.14159265 * fallen)));

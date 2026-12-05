@@ -62,6 +62,8 @@ const FOAM_SPREAD: f32 = 1.5;
 /// How far plant_life's prototype's curtain falls, from its lip to its river, in meters: its
 /// shapes are drawn for that, and here are scaled by how much further this one falls.
 const PROTOTYPE_DROP: f32 = 8.6;
+/// How many times the prototype's its edges are ragged, at most, however much further it falls.
+const RAGGED_MOST: f32 = 2.0;
 /// How much wider the curtain spreads by its foot, for each prototype's drop it falls: a sheet
 /// this tall loosens and fans out as it breaks up in the air.
 const SPREAD: f32 = 0.07;
@@ -474,7 +476,9 @@ pub(crate) fn curtain(terrain: &Terrain, top: f32, bottom: f32, landing: f32, jo
         // (Spreading as it falls further than the prototype's, by the square of how far down.)
         let spread = 1.0 + spread(top - bottom) * t * t;
         let mut across = (u - 0.5) * terrain::FALL_WIDTH * (1.0 - 0.045 * swell + 0.035 * t) * spread;
-        across += scale * edge * t * (0.075 * (33.0 * t + 8.0 * u).sin() + 0.045 * (75.0 * t - 18.0 * u).sin());
+        // (Ragged by at most twice the prototype's: by the full 3.5 its drop is to this one's, its
+        // outermost columns swung across one another.)
+        across += scale.min(RAGGED_MOST) * edge * t * (0.075 * (33.0 * t + 8.0 * u).sin() + 0.045 * (75.0 * t - 18.0 * u).sin());
         let x = terrain::FALL_X + across;
         let ridge = 0.049 * (43.0 * u + 7.0 * t + 2.0 * (6.0 * t + 9.0 * u).sin()).sin()
             + 0.025 * (107.0 * u - 15.0 * t + 3.0 * (19.0 * u + t * 4.0).sin()).sin()
@@ -523,19 +527,26 @@ pub(crate) fn curtain(terrain: &Terrain, top: f32, bottom: f32, landing: f32, jo
                     } else {
                         // Falling: the depth over the lip, thinning as it speeds up, set in toward
                         // the cliff, never into its rock (plant_life's `drop_back`).
-                        let e = 1.0e-3;
-                        let side = place((u + e).min(1.0), r) - place((u - e).max(0.0), r);
-                        let down = place(u, r + 0.01) - place(u, (r - 0.01).max(0.0));
-                        let inward = side.cross(&down).try_normalize(1e-9).unwrap_or(Vector3::z());
+                        // Straight in from the face, square to its column and with nothing along
+                        // x, as plant_life's `add_water_body` sets it (a normal taken across the
+                        // face too picked up its ragged edges, and its columns crossed - rows of
+                        // underside showing through it).
+                        let along = place(u, r + 0.01) - place(u, (r - 0.01).max(0.0));
+                        let inward = Vector3::new(0.0, along.z, -along.y).try_normalize(1e-9).unwrap_or(Vector3::z());
                         // (Toward the cliff.)
                         let inward = if inward.z - inward.y < 0.0 { -inward } else { inward };
-                        let thickness = falling_thickness(top - rock_height, t);
+                        let depth = top - rock_height;
+                        let thickness = falling_thickness(depth, t);
                         let mut back = front + inward * thickness;
                         back.z = back.z.min(rock_z);
                         // The underside tucked in under the falling edges, so each flank shows a
-                        // rounded shoulder from the side (plant_life fd335b4).
+                        // rounded shoulder from the side (plant_life fd335b4) - by the strand's
+                        // thickness: there the prototype's bed has pinched out to nothing, where
+                        // this upper river is still a meter deep at its banks, and as much tuck
+                        // as that took the underside's last columns across one another.
                         let across = 2.0 * u - 1.0;
-                        back.x -= across.powi(9) * 0.40 * (thickness - 0.018).max(0.0) * (t / 0.13).clamp(0.0, 1.0);
+                        let strand = falling_thickness(0.0, t);
+                        back.x -= across.powi(9) * 0.40 * (strand - 0.018) * (t / 0.13).clamp(0.0, 1.0);
                         back
                     };
                 }
@@ -571,9 +582,12 @@ pub(crate) fn curtain(terrain: &Terrain, top: f32, bottom: f32, landing: f32, jo
         triangles.push([a, b, a + layer]);
         triangles.push([b, b + layer, a + layer]);
     };
+    // (Each wall runs along its edge the other way from the face and the underside beside it, as
+    // a closed body's triangles must: the side walls ran the same way, wound inside out - the near
+    // one left undrawn, a gap down the curtain's edge, the far one drawn through it, a line.)
     for j in 0..rows as u32 {
-        wall(j * stride, (j + 1) * stride);
-        wall((j + 1) * stride + columns as u32, j * stride + columns as u32);
+        wall((j + 1) * stride, j * stride);
+        wall(j * stride + columns as u32, (j + 1) * stride + columns as u32);
     }
     for i in 0..columns as u32 {
         let k = rows as u32 * stride + i;
@@ -713,6 +727,56 @@ fn mist_box(low: Vector3<f32>, high: Vector3<f32>) -> SurfaceData {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_curtains_columns_never_cross() {
+        // Each row of its face and its underside runs west to east in order: where neighbouring
+        // columns cross, its
+        // triangles turn inside out, and the closed body's inside is not drawn - rows of holes.
+        let terrain = Terrain::new(crate::game::SEED);
+        let upper = terrain.channels.iter().find(|c| c.falls).expect("an upper river");
+        let top = upper.water(upper.points.len() - 1);
+        let landing = terrain::cliff_z(terrain::FALL_X) - terrain::landing_out();
+        let join = [Vector3::new(terrain::FALL_X - 1.9, top, terrain::cliff_z(terrain::FALL_X) + 0.9), Vector3::new(terrain::FALL_X + 1.9, top, terrain::cliff_z(terrain::FALL_X) + 0.9)];
+        let (points, _) = curtain(&terrain, top, terrain::RIVER_WATER + 0.026, landing, join);
+        let stride = CURTAIN_COLUMNS + 1;
+        let rows = points.len() / 2 / stride;
+        let mut crossed = Vec::new();
+        for layer in [0, rows * stride] {
+            for j in APPROACH_ROWS..rows {
+                for i in 0..CURTAIN_COLUMNS {
+                    let (a, b) = (points[layer + j * stride + i].position, points[layer + j * stride + i + 1].position);
+                    if b.x <= a.x {
+                        crossed.push((layer > 0, j - APPROACH_ROWS, i));
+                    }
+                }
+            }
+        }
+        assert!(crossed.is_empty(), "{} crossings, e.g. (underside, row, column) {:?}", crossed.len(), &crossed[..crossed.len().min(12)]);
+    }
+
+    #[test]
+    fn the_curtain_is_wound_one_way_round() {
+        // Every side shared by two of its triangles runs one way in one and the other way in the
+        // other: the whole body wound alike, its outside one side of every triangle.
+        let terrain = Terrain::new(crate::game::SEED);
+        let landing = terrain::cliff_z(terrain::FALL_X) - terrain::landing_out();
+        let (left, right) = terrain.upper_shores(terrain::JOIN_DISTANCE);
+        let join = [left, right].map(|x| Vector3::new(x, 30.2, terrain::cliff_z(x) + terrain::JOIN_DISTANCE));
+        let (_, triangles) = curtain(&terrain, 30.2, 0.04, landing, join);
+        let mut directed: std::collections::HashMap<(u32, u32), u32> = std::collections::HashMap::new();
+        for t in &triangles {
+            for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
+                *directed.entry((a, b)).or_default() += 1;
+            }
+        }
+        let same_way: Vec<_> = directed.iter().filter(|(_, n)| **n > 1).map(|(e, _)| *e).collect();
+        let unmatched = directed.keys().filter(|(a, b)| !directed.contains_key(&(*b, *a))).count();
+        assert!(same_way.is_empty(), "{} sides run the same way twice, e.g. {:?}", same_way.len(), &same_way[..same_way.len().min(6)]);
+        // Unmatched: only the open end where it joins the upper river - its face's and its
+        // underside's edges there, and the two walls' ends between them.
+        assert_eq!(unmatched, 2 * CURTAIN_COLUMNS + 2, "{unmatched} sides unmatched");
+    }
 
     #[test]
     fn falling_water_keeps_strands_down_its_flanks() {
