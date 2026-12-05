@@ -44,10 +44,11 @@ pub struct Species {
     pub wind: Profile,
 }
 
-/// Every kind of tree in the forest. Conifers make up most of it; larch, birch, rowan and oak,
-/// which need light, gather where the forest opens up. Alder and willow grow only by the water
+/// Every kind of tree in the forest. Conifers make up most of it; larch, birch, rowan, oak and
+/// aspen, which need light, gather where the forest opens up, and beech, which casts and stands
+/// deep shade, grows on in the thick of it. Alder and willow grow only by the water
 /// (see [`waterside`]): never in the forest at large, so their weight is nothing.
-pub const SPECIES: [Species; 9] = [
+pub const SPECIES: [Species; 11] = [
     Species {
         name: "Norway spruce",
         path: "data/trees/norway-spruce.glb",
@@ -111,6 +112,26 @@ pub const SPECIES: [Species; 9] = [
         trunk: 0.45,
         wind: wind::DECIDUOUS,
     },
+    // plant_life 0fb4a51: a broad crown 10.5 m across on a smooth grey trunk, 14.3 m tall.
+    Species {
+        name: "European beech",
+        path: "data/trees/european-beech.glb",
+        weight: 1.0,
+        likes_light: false,
+        crown: 5.0,
+        trunk: 0.42,
+        wind: wind::DECIDUOUS,
+    },
+    // plant_life 0fb4a51: an upright crown 7 m across on a pale, slender trunk, 15 m tall.
+    Species {
+        name: "European aspen",
+        path: "data/trees/european-aspen.glb",
+        weight: 0.8,
+        likes_light: true,
+        crown: 3.4,
+        trunk: 0.22,
+        wind: wind::DECIDUOUS,
+    },
     // An upright crown, for narrow stream banks.
     Species {
         name: "Common alder",
@@ -132,8 +153,8 @@ pub const SPECIES: [Species; 9] = [
         wind: wind::DECIDUOUS,
     },
 ];
-const ALDER: usize = 7;
-const WILLOW: usize = 8;
+const ALDER: usize = 9;
+const WILLOW: usize = 10;
 
 /// How thick the forest is, anywhere: from 0 in a glade to 1 in a thicket. The trees thin out
 /// where it is low, and the forest floor and its wind follow it.

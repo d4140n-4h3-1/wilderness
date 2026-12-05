@@ -74,15 +74,22 @@ const FLOWERS: [(&str, (f32, f32)); 4] = [
 /// shrubs - so that no crown stays green into winter beside bare birches: as [`LEAF_FALL`], and
 /// the colour each turns to (as the palette's gain at [`PEAK_COLOR_DAY`]). Taken from when each
 /// leafs out and falls in central Europe, not from plant_life.
-const OWN_LEAF_FALL: [(&str, [f32; 4], [f32; 3]); 5] = [
+const OWN_LEAF_FALL: [(&str, [f32; 4], [f32; 3]); 9] = [
     ("Rowan Leaves", [95.0, 130.0, 268.0, 310.0], [3.6, 0.55, 0.18]),
     ("Common Hawthorn Leaves", [85.0, 120.0, 275.0, 320.0], [2.6, 0.75, 0.25]),
     ("Dog Rose Leaves", [90.0, 125.0, 275.0, 320.0], [2.2, 0.85, 0.3]),
     ("Burnet Rose Leaves", [95.0, 130.0, 270.0, 315.0], [2.4, 0.6, 0.25]),
     ("Bilberry Leaves", [105.0, 140.0, 270.0, 310.0], [3.2, 0.5, 0.25]),
+    // plant_life 0fb4a51's beech, copper-brown late; its aspen, early gold.
+    ("European beech Leaves", [112.0, 140.0, 285.0, 330.0], [3.4, 0.62, 0.16]),
+    ("European aspen Leaves", [100.0, 128.0, 268.0, 305.0], [4.6, 0.92, 0.2]),
+    // plant_life d663464's herbs: wild garlic up in late winter and withered yellow by midsummer;
+    // water mint up in spring and browning in autumn.
+    ("Wild Garlic Leaves", [40.0, 75.0, 155.0, 185.0], [2.0, 1.05, 0.3]),
+    ("Water Mint Leaves", [95.0, 135.0, 280.0, 320.0], [2.0, 0.7, 0.35]),
 ];
 /// And the flowers and fruit plant_life gives no season to, as [`FLOWERS`]: the Wilderness's own.
-const OWN_FLOWERS: [(&str, (f32, f32)); 13] = [
+const OWN_FLOWERS: [(&str, (f32, f32)); 17] = [
     ("Dog Rose Petals", (152.0, 200.0)),
     ("Dog Rose Pollen", (152.0, 200.0)),
     ("Burnet Rose Petals", (140.0, 190.0)),
@@ -96,6 +103,11 @@ const OWN_FLOWERS: [(&str, (f32, f32)); 13] = [
     ("Rowan Berries", (230.0, 320.0)),
     ("Bilberry Berries", (190.0, 250.0)),
     ("Meadow Foxtail Seedheads", (130.0, 250.0)),
+    // The herbs' flowers, and their stems while their leaves are up.
+    ("Wild Garlic Petals", (105.0, 160.0)),
+    ("Wild Garlic Stems", (40.0, 185.0)),
+    ("Water Mint Petals", (190.0, 285.0)),
+    ("Water Mint Stems", (95.0, 320.0)),
 ];
 /// How wide a leaf's cell is, as a share of the texture's side: about a leaf of a spray.
 const CELL: f32 = 0.045;

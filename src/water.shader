@@ -72,11 +72,15 @@
                 (name: "fallsFrame", kind: Vector4(value: (0.0, 0.0, 1.0, 1.0))),
                 (name: "fallsSpread", kind: Float(value: 0.0)),
                 // Wilderness: water coloured as plant_life's Fern Falls colours it - a Principled
-                // surface whose base colour is a tint by the water's depth, letting 0.62 of the
-                // light through, tinted by it - rather than clear water absorbing along the light's
-                // path: 1 for the upper river and its falls (`upper_water_tint`), 2 for Fern River
-                // (its "Water depth tint"), 0 for neither.
+                // surface whose base colour is a tint by the water's depth, letting through as
+                // much of the light as its opacity by depth leaves (3a2013a), tinted by it - rather
+                // than clear water absorbing along the light's path: 1 for the upper river and its
+                // falls (`upper_water_tint`), 2 for Fern River (its "Water depth tint"), 0 for
+                // neither.
                 (name: "depthTint", kind: Float(value: 0.0)),
+                // Wilderness: how deep the upper river is over the lip's rock at the middle of the
+                // falls: the depth the drop carries over the edge.
+                (name: "lipDepth", kind: Float(value: 1.8)),
                 // Along-channel coordinate at the upper river's join with the curtain.
                 (name: "upperJoinDistance", kind: Float(value: -1.0)),
                 // Wilderness: the falls' mist (see `mist.shader`): its box, how dense, the time
@@ -878,7 +882,28 @@
                         }
                         // What it does not let through, it scatters as a surface its colour does.
                         body = tint * mix(0.22, 1.0, daylight) * surfaceLight;
-                        absorption = 0.38;
+                    }
+                    // plant_life 3a2013a's opacity by depth, `water_opacity`: shallow edges show
+                    // their gravel, the deep channel hides it. Of the depth measured here (plant_life
+                    // bakes it from the depth straight down, for renderers that cannot measure it);
+                    // over the drop, of the depth carried over the lip, thinning as the sheet speeds
+                    // up; and the falling water's air covering most of what is left.
+                    let levelDepth = sceneGap * clamp(abs(viewDir.y), 0.12, 1.0);
+                    let fallen = sqrt(clamp(fallingDepth / max(properties.fallsFrame.z, 0.01), 0.0, 1.0));
+                    // (The depth over the lip across it: the upper river's parabolic profile,
+                    // nothing at its banks; then plant_life fd335b4's `falling_thickness`, strands
+                    // of water gathering down both flanks once airborne.)
+                    // (Across it as wide as it has spread by here.)
+                    let spreadWidth = properties.fallsFrame.w * (1.0 + properties.fallsSpread * fallen * fallen * fallen * fallen);
+                    let acrossLip = clamp(2.0 * acrossFall / max(spreadWidth, 0.01), -1.0, 1.0);
+                    let lipHere = properties.lipDepth * (1.0 - acrossLip * acrossLip);
+                    let strand = smoothstep(0.0, 0.13, fallen);
+                    let sheetDepth = max(lipHere / sqrt(1.0 + 16.0 * fallen * fallen),
+                                         0.018 + strand * (0.125 + 0.055 * sin(3.14159265 * fallen)));
+                    var coverage = 1.0 - 0.97 * exp(-2.8 * mix(levelDepth, sheetDepth, sheetWeight));
+                    coverage += (1.0 - coverage) * aeration * 0.72 * fallMask;
+                    if (properties.depthTint > 0.5) {
+                        absorption = coverage;
                     }
 
                     // Foam is a shallow contact effect. Keep the deep channel clear.
@@ -970,12 +995,14 @@
                         var transmission = exp(-properties.extinction * pathLength);
                         var inScatter = body * (vec3f(1.0) - transmission);
                         if (properties.depthTint > 0.5) {
-                            // plant_life's Principled water: 0.62 of the light through, tinted by
-                            // its base colour; the rest its colour, scattered.
-                            // A thin clear sheet transmits much more than the deep upper pool.
+                            // plant_life's Principled water (its `configure_water_preview`): as
+                            // much of the light through as its opacity leaves, tinted by its base
+                            // colour; the rest its colour, scattered. A falling sheet's light
+                            // through it is untinted, clear water's (Wilderness).
                             // Blend smoothly as the surface turns away from the bed.
-                            transmission = mix(0.62 * tint, transmission, sheetWeight);
-                            inScatter = mix(body * 0.38, inScatter, sheetWeight);
+                            let clear = 1.0 - coverage;
+                            inScatter = body * mix(vec3f(coverage), vec3f(1.0) - clear * transmission, sheetWeight);
+                            transmission = clear * mix(tint, transmission, sheetWeight);
                         }
                         let throughWater = (bed * transmission + inScatter) * (1.0 - fresnel);
                         premultiplied = mix(premultiplied, (throughWater + reflection) * contact, refraction);

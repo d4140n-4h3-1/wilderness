@@ -33,7 +33,7 @@ use fyrox::{
         HorizontalAlignment, Thickness, UserInterface, VerticalAlignment,
         brush::Brush,
         text::{Text, TextBuilder, TextMessage},
-        widget::WidgetBuilder,
+        widget::{WidgetBuilder, WidgetMessage},
     },
     keyboard::{KeyCode, PhysicalKey},
     material::{Material, MaterialResource},
@@ -60,13 +60,14 @@ use fyrox::{graph::SceneGraph, material::MaterialResourceExtension};
 
 /// Which forest grows, unless WILDERNESS_SEED says otherwise: the start in the open, under the sky
 /// to see the rain and snow come down and the snow build up, Fern River and the falls across it to
-/// the north; plant_life's woodland cabin 30 m off to the south-east, its door turned toward the
-/// start; a stream 16 m off and a pond 31 m, with their bank grasses; nine broad-leaved trees
-/// within 30 m to turn with the seasons, and eight spruces, pines and firs within 20 m for the
-/// snow to lie on. It also sets the cliff's fractures and texture, its vines, the river's plants
-/// and the falls' spray, as plant_life's Fern Falls seed does. (Seeds 4380, 4415, 4616, 4373 and
-/// 4451 grow forests of their own, each with its cabin, round the same falls with WILDERNESS_SEED.)
-pub const SEED: u64 = 4339;
+/// the north; plant_life's woodland cabin a short walk off; a stream 16 m off and a pond 25 m,
+/// with their bank grasses and water mint; nine broad-leaved trees within 30 m to turn with the
+/// seasons, beech and aspen among them, a wild bee nest under an oak's or beech's limb, and eight
+/// spruces, pines and firs within 20 m for the snow to lie on. It also sets the cliff's fractures
+/// and texture, its vines, the river's plants and the falls' spray, as plant_life's Fern Falls
+/// seed does. (Seeds 4376 and 4385 grow forests of their own, each with its cabin, round the same
+/// falls with WILDERNESS_SEED.)
+pub const SEED: u64 = 4430;
 /// Light from the sky on the side of things the sun is not on: plant_life's Fern Falls sky's, as
 /// the day's (see `day.rs`).
 const AMBIENT: Color = Color::opaque(61, 72, 85);
@@ -114,7 +115,7 @@ const TREE_SWAPS_PER_FRAME: usize = 24;
 /// they hold it.
 const DOOR_PROMPT: &str = "Hold click and move the mouse to open or shut the door";
 const DOOR_HELD_PROMPT: &str = "Mouse forward to push the door  ·  back to pull it";
-const HELP: &str = "WASD walk  ·  Shift run  ·  Space jump  ·  F flashlight  ·  L lantern  ·  R weather  ·  Click to look around  ·  Esc free the mouse";
+const HELP: &str = "WASD walk  ·  Shift run  ·  Space jump  ·  F flashlight  ·  L lantern  ·  R weather  ·  ~ console  ·  Click to look around  ·  Esc free the mouse";
 
 #[derive(Default, Debug, PartialEq, Visit, Reflect)]
 #[reflect(non_cloneable, type_uuid = "6f1c2b7e-4a5d-4e8b-9c3a-1d2e7f80a915")]
@@ -162,6 +163,8 @@ pub struct Wilderness {
     #[visit(skip)]
     #[reflect(hidden)]
     cabin_lantern: Option<ModelResource>,
+    /// plant_life's wild bee nest, to hang from a tree (see `bee_nest.rs`).
+    bee_nest: Option<ModelResource>,
     planted: bool,
     /// The land, and its ground's squares, bare earth until the loam takes its place.
     #[visit(skip)]
@@ -202,6 +205,14 @@ pub struct Wilderness {
     #[visit(skip)]
     #[reflect(hidden)]
     gauge: WindGauge,
+    /// The engine's console, opened with the tilde key: `tnc` toggles no clip.
+    #[visit(skip)]
+    #[reflect(hidden)]
+    console: fyrox::console::Console,
+    /// "No clip", in the top right corner while it is on.
+    #[visit(skip)]
+    #[reflect(hidden)]
+    noclip_tag: Handle<Text>,
     /// Every tree, swaying, as it stands in the scene, and as laid out; their node; how tall each
     /// species' model is; their surfaces seen from both sides at each level of detail; and the
     /// randomness of the sways of trees put in again.
@@ -385,7 +396,8 @@ impl Wilderness {
                 Some((x.trim().parse().ok()?, z.trim().parse().ok()?))
             })
             .unwrap_or((0.0, 0.0));
-        let spawn = Vector3::new(x, terrain.height(x, z), z);
+        // (Not in the cliff's rock: just behind it, on the plateau.)
+        let spawn = terrain.standing_place(x, z);
         self.terrain = Some(terrain);
         self.player = Player::spawn(&mut scene.graph, spawn);
         self.underwater = crate::underwater::Underwater::build(&mut scene.graph, self.player.camera());
@@ -417,6 +429,7 @@ impl Wilderness {
             .collect();
         self.cabin = Some(ctx.resource_manager.request::<Model>(crate::cabin::PATH));
         self.cabin_lantern = Some(ctx.resource_manager.request::<Model>(crate::cabin::LANTERN));
+        self.bee_nest = Some(ctx.resource_manager.request::<Model>(crate::bee_nest::PATH));
         self.lods = lod_paths()
             .map(|paths| paths.iter().map(|path| ctx.resource_manager.request::<Model>(path.as_str())).collect())
             .collect();
@@ -462,6 +475,23 @@ impl Wilderness {
         .with_text("")
         .build(&mut ui.build_ctx());
         self.gauge = WindGauge::build(ui);
+        self.console = fyrox::console::Console::new();
+        self.console.register(
+            fyrox::console::ConsoleCommand::new("togglenoclip", "fly through everything, gravity off; again to walk")
+                .with_alias("tnc"),
+        );
+        self.noclip_tag = TextBuilder::new(
+            WidgetBuilder::new()
+                .with_margin(Thickness::uniform(12.0))
+                .with_visibility(false)
+                .with_horizontal_alignment(HorizontalAlignment::Right)
+                .with_vertical_alignment(VerticalAlignment::Top)
+                .with_foreground(Brush::Solid(Color::from_rgba(214, 160, 72, 230)).into()),
+        )
+        .with_font_size(18.0.into())
+        .with_text("No clip")
+        .build(&mut ui.build_ctx());
+        self.console.build(ui);
     }
 
     /// Switches the flashlight on or off (`flashlight`), or takes out or puts away the lantern:
@@ -545,7 +575,7 @@ impl Wilderness {
         if self.planted {
             return true;
         }
-        if self.models.iter().chain(self.lods.iter().flatten()).chain(&self.cabin).chain(&self.cabin_lantern).any(|model| model.is_loading()) {
+        if self.models.iter().chain(self.lods.iter().flatten()).chain(&self.cabin).chain(&self.cabin_lantern).chain(&self.bee_nest).any(|model| model.is_loading()) {
             return false;
         }
         let seed = seed();
@@ -598,6 +628,20 @@ impl Wilderness {
         self.trees = stands;
         self.forest = forest_node;
         self.laid_out = trees.clone();
+        match (&self.bee_nest, crate::bee_nest::place(&trees, &self.models[..SPECIES.len()])) {
+            (Some(model), Some(hanging)) if model.is_ok() => {
+                hanging.hang(scene, model);
+                Log::info(format!(
+                    "A wild bee nest hangs at ({:.1}, {:.1}, {:.1}), {:.0} m from the start",
+                    hanging.at.x,
+                    hanging.at.y,
+                    hanging.at.z,
+                    hanging.at.xz().norm()
+                ));
+            }
+            (Some(model), _) if !model.is_ok() => Log::err(format!("Could not load {}; no bees", crate::bee_nest::PATH)),
+            _ => Log::warn("No oak or beech near the start has a limb for the bee nest"),
+        }
         self.tree_heights = self.models[..SPECIES.len()].iter().map(model_height).collect();
         Log::info(format!("Trees' heights at full size: {:.1?} m", self.tree_heights));
         // At level 0 the full model's, then each distance model's that loaded, without a gap.
@@ -705,6 +749,26 @@ impl Wilderness {
     /// The day of the year, with the time of day as a fraction (midday, the clock stopped).
     fn day_of_year(&self) -> f32 {
         self.day.as_ref().map_or_else(|| self.date().day_of_year() as f32 + 0.5, Day::day_of_year)
+    }
+
+    /// Carries out a command typed into the console.
+    fn run_command(&mut self, ctx: &mut PluginContext, invocation: &fyrox::console::Invocation) {
+        let answer = match invocation.command.as_str() {
+            "togglenoclip" => {
+                let graph = &mut ctx.scenes[self.scene].graph;
+                let on = !self.player.noclip();
+                self.player.set_noclip(graph, on);
+                if on {
+                    "No clip on: WASD fly, Space up, Ctrl down, Shift faster".to_owned()
+                } else {
+                    "No clip off".to_owned()
+                }
+            }
+            other => format!("'{other}' does nothing here"),
+        };
+        let ui = ctx.user_interfaces.first_mut();
+        ui.send(self.noclip_tag, WidgetMessage::Visibility(self.player.noclip()));
+        self.console.print(ui, answer);
     }
 
     fn set_mouse_captured(&mut self, ctx: &mut PluginContext, captured: bool) {
@@ -1034,7 +1098,8 @@ impl Plugin for Wilderness {
         }
         if let Some(terrain) = &self.terrain {
             let velocity = self.player.velocity(&scene.graph);
-            let grounded = self.player.grounded(&scene.graph);
+            // (No footsteps flying with no clip.)
+            let grounded = self.player.grounded(&scene.graph) && !self.player.noclip();
             let wind = self.wind.as_ref().map_or(0.0, |wind| wind.strength());
             self.sounds.update(scene, terrain, feet, velocity, grounded, wind, ctx.dt);
         }
@@ -1048,7 +1113,7 @@ impl Plugin for Wilderness {
             Some(door) if self.mouse_captured => {
                 let eye = scene.graph[self.player.camera()].global_position();
                 let look = self.player.view_axes(&scene.graph).0.normalize();
-                if door.within_reach(eye, look) { DOOR_PROMPT } else { "" }
+                if door.in_sight(&scene.graph, eye, look, self.player.collider()) { DOOR_PROMPT } else { "" }
             }
             _ => "",
         };
@@ -1063,7 +1128,9 @@ impl Plugin for Wilderness {
             if let Some(door) = &mut self.cabin_door {
                 let at = door.at();
                 let player = (self.player.feet(&scene.graph), crate::player::RADIUS);
-                door.update(&mut scene.graph, wind.at(at.x, at.z).norm(), Some(player), ctx.dt);
+                // WILDERNESS_WIND=0 stills it as it stills the plants.
+                let push = if wind_blows() { wind.at(at.x, at.z).norm() } else { 0.0 };
+                door.update(&mut scene.graph, push, Some(player), ctx.dt);
             }
             // The grass, bent by the wind where the player stands: its gusts run over the field
             // in the shader.
@@ -1124,6 +1191,7 @@ impl Plugin for Wilderness {
                 }
             }
         }
+        self.console.update(ctx.user_interfaces.first_mut(), ctx.dt);
         if let Some(wind) = &self.wind {
             let at = self.player.feet(&scene.graph);
             let (look, side) = self.player.view_axes(&scene.graph);
@@ -1158,12 +1226,29 @@ impl Plugin for Wilderness {
         if crate::benchmarking() {
             return Ok(());
         }
+        // The console first: while it is open it takes every key.
+        if let Event::WindowEvent { event, .. } = event {
+            use fyrox::console::ConsoleInput;
+            match self.console.handle_event(ctx.user_interfaces.first_mut(), event) {
+                ConsoleInput::Ignored => {}
+                ConsoleInput::Consumed => return Ok(()),
+                ConsoleInput::Toggled(_) => {
+                    // Keys held as it opened would never be let go.
+                    self.player.release();
+                    return Ok(());
+                }
+                ConsoleInput::Run(invocation) => {
+                    self.run_command(&mut ctx, &invocation);
+                    return Ok(());
+                }
+            }
+        }
         match event {
             Event::DeviceEvent {
                 event: fyrox::event::DeviceEvent::MouseMotion { delta },
                 ..
             } => {
-                if self.mouse_captured && self.focused {
+                if self.mouse_captured && self.focused && !self.console.is_open() {
                     // Holding the door, the mouse forward and back turns it, not the view.
                     match &mut self.cabin_door {
                         Some(door) if door.held() => {
@@ -1186,6 +1271,10 @@ impl Plugin for Wilderness {
                 } => {
                     let down = *state == ElementState::Pressed;
                     if *key == KeyCode::Escape && down {
+                        // Freed, the mouse lets go of the door too: its release would not come.
+                        if let Some(door) = &mut self.cabin_door {
+                            door.release();
+                        }
                         self.set_mouse_captured(&mut ctx, false);
                     } else if *key == KeyCode::KeyR && down {
                         if let Some(weather) = &mut self.weather {
@@ -1229,7 +1318,10 @@ impl Plugin for Wilderness {
                     } else if let Some(door) = &mut self.cabin_door {
                         let graph = &ctx.scenes[self.scene].graph;
                         let eye = graph[self.player.camera()].global_position();
-                        door.grab(eye, self.player.view_axes(graph).0.normalize());
+                        let look = self.player.view_axes(graph).0.normalize();
+                        if door.in_sight(graph, eye, look, self.player.collider()) {
+                            door.grab(eye, look);
+                        }
                     }
                 }
                 WindowEvent::MouseInput {
@@ -1245,6 +1337,9 @@ impl Plugin for Wilderness {
                     self.focused = *focused;
                     if !focused {
                         self.player.release();
+                        if let Some(door) = &mut self.cabin_door {
+                            door.release();
+                        }
                         self.set_mouse_captured(&mut ctx, false);
                     }
                 }

@@ -31,18 +31,19 @@ you walk.
   The water flows,
   refracts the bed beneath it, reflects the sky, lamps and moon, and ripples round rocks and
   your legs.
-- **Forest** – nine tree species (pine, Norway spruce, silver fir, European larch, silver
-  birch, English oak, rowan, common alder, white willow), alders and willows placed along the
-  water; 17+ floor plants, grasses, granite rocks and fallen branches, laid out by habitat and
-  streamed in around the player.
+- **Forest** – eleven tree species (pine, Norway spruce, silver fir, European larch, silver
+  birch, English oak, rowan, European beech, European aspen, common alder, white willow), alders
+  and willows placed along the water; 19+ floor plants (wild garlic in the shade, water mint on
+  the banks), grasses, granite rocks and fallen branches, laid out by habitat and streamed in
+  around the player; a wild bee nest hanging from an oak's or beech's limb near the start.
 - **The woodland cabin** – plant_life's hewn-log cabin on its fieldstone footing, a short walk
   from the start in a clearing levelled for it, its door open; walk in past the fireplace, under
   an oil lantern swinging lit from a tie beam.
 - **Wind** – a wandering, gusting wind field drives each plant's baked morph targets through
   its own damped springs; a wind gauge in the bottom-left corner shows direction and Beaufort
   strength.
-- **Day and seasons** – a 24-minute day starting 09:00 on 18 October, a sky with sun, moon,
-  stars and the Milky Way; leaves come out, turn and fall, flowers bloom only in season.
+- **Day and seasons** – a 72-minute day (20× real time, as in Skyrim and Fallout 4) starting
+  09:00 on 18 October, a sky with sun, moon, stars and the Milky Way; leaves come out, turn and fall, flowers bloom only in season.
 - **Weather** – clear, rain or snow (after plant_life's Birch Glade presets); snow builds up on
   the ground and branches as it falls and melts once it stops.
 - **Lighting** – the sun's shadows baked for every half hour of the day, with the leaves as they
@@ -89,7 +90,7 @@ Set through environment variables, e.g. `WILDERNESS_SEED=7 WILDERNESS_WEATHER=sn
 
 | Variable | Effect |
 | --- | --- |
-| `WILDERNESS_SEED=<n>` | Grow a different forest round Fern Falls (default 4339) |
+| `WILDERNESS_SEED=<n>` | Grow a different forest round Fern Falls (default 4430) |
 | `WILDERNESS_FULLSCREEN=1` | Fill the screen (windowed by default) |
 | `WILDERNESS_SPAWN=<x>,<z>` | Start at this point, in meters |
 | `WILDERNESS_VIEW=<yaw>,<pitch>` | Start with the view turned so, in degrees |
@@ -131,6 +132,7 @@ Set through environment variables, e.g. `WILDERNESS_SEED=7 WILDERNESS_WEATHER=sn
 | `src/player.rs` | First-person capsule walker |
 | `src/flashlight.rs`, `src/lantern.rs` | Lights in hand |
 | `src/cabin.rs` | The woodland cabin, its levelled ground, and the lantern hanging in it |
+| `src/bee_nest.rs` | plant_life's wild bee nest, hung under a limb near the start |
 | `src/lod.rs` | Plants' levels of detail, for when Yoctite isn't drawing |
 | `src/sound.rs` | Footsteps, water and wind audio |
 | `src/hud.rs` | Wind gauge |

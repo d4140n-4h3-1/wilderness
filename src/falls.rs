@@ -18,7 +18,7 @@ use fyrox::{
         pool::Handle,
         uuid::Uuid,
     },
-    fyrox_graph::SceneGraph,
+    graph::SceneGraph,
     material::{
         shader::{Shader, ShaderResource},
         Material, MaterialResource,
@@ -59,8 +59,6 @@ pub fn mist_bounds() -> (Vector3<f32>, Vector3<f32>) {
 /// much further they spread than its, for a fall eight times as high.
 const FOAM_PATCHES: usize = 91;
 const FOAM_SPREAD: f32 = 1.5;
-/// How thick the sheet of falling water is, at most (the prototype's solidified sheet).
-const SHEET: f32 = 0.32;
 /// How far plant_life's prototype's curtain falls, from its lip to its river, in meters: its
 /// shapes are drawn for that, and here are scaled by how much further this one falls.
 const PROTOTYPE_DROP: f32 = 8.6;
@@ -404,10 +402,11 @@ const SUBMERGED_FOOT: f32 = 0.22;
 /// over the lip, falling out to the river at `bottom`, where it lands at `landing` along z -
 /// narrowing a little as it swells, its edges ragged lower down, ridges in its face. Ballistic:
 /// leaving the lip at as much speed as carries it out to where it lands, and falling at 9.81 m/s².
-/// Solid, as plant_life 76a79b1 solidifies it: a back face set behind the front by its thickness,
-/// which tapers to nearly nothing where it begins on the level water, so it joins the upper river
-/// without a seam; closed along its sides and foot, open where it joins. Its points, and its
-/// triangles.
+/// A closed body of water, as plant_life 3a2013a makes it: its underside following the upper
+/// river's bed through the level approach (buried a little in it), meeting the lip's rock at the
+/// lip, and over the drop the channel's full depth there carried out over the edge and thinning as
+/// the water speeds up; closed along its sides and foot, open where it joins the upper river (an
+/// end cap there refracts like a seam). Its points, and its triangles.
 pub(crate) fn curtain(terrain: &Terrain, top: f32, bottom: f32, landing: f32, join: [Vector3<f32>; 2]) -> (Vec<CurtainPoint>, Vec<[u32; 3]>) {
     // Rows falling from the lip, and rows before it on the upper river's level water, from where
     // the sheet begins (plant_life 11b6d76: the join sits on level water, and the sheet rolls
@@ -489,6 +488,9 @@ pub(crate) fn curtain(terrain: &Terrain, top: f32, bottom: f32, landing: f32, jo
     };
     let stride = columns + 1;
     let layer = (rows + 1) * stride;
+    // The lip's rock under each column, and how deep the water is over it: the full depth the
+    // drop carries over the edge (plant_life 3a2013a's `lip_bed` and `lip_depths`).
+    let rocks: Vec<(f32, f32)> = (0..=columns).map(|i| terrain.lip_rock(place(i as f32 / columns as f32, 0.0).x)).collect();
     let mut points = Vec::with_capacity(2 * layer);
     let west = place(0.0, -(approach as f32)).x;
     for back in [false, true] {
@@ -505,28 +507,37 @@ pub(crate) fn curtain(terrain: &Terrain, top: f32, bottom: f32, landing: f32, jo
                 if j > 0 {
                     along[i] += (front - place(u, r - 1.0)).norm();
                 }
-                // Its thickness (the prototype's solidify, 0.32 m by its weight): the body's,
-                // feathered to 1.8% of it where it begins on the level water.
-                let weight = (0.15 + 0.85 * t + 0.18 * (16.0 * u + 7.0 * t).sin() * t).clamp(0.0, 1.0);
-                let body = 0.25 + 0.75 * weight;
-                let entry = ((1.0 - approaching) / 0.76).clamp(0.0, 1.0);
-                let feather = entry * entry * (3.0 - 2.0 * entry);
-                let thick = SHEET * (0.018 + (body - 0.018) * feather);
                 let mut at = front;
                 if back {
-                    // Set behind the front: under it on the level water, toward the cliff as it
-                    // falls.
-                    let inward = if r < 0.0 {
-                        -Vector3::y()
+                    let (rock_height, rock_z) = rocks[i];
+                    at = if r < 0.0 {
+                        // Under it on the level water: on the bed, buried a little in it, the
+                        // more the further from the lip (plant_life's `approach_back`).
+                        let distance = (front.z - terrain::cliff_z(front.x)).max(0.0);
+                        let burial = terrain::UPPER_BED_OVERLAP * (distance / 0.70).clamp(0.0, 1.0);
+                        let bed = terrain.upper_bed(front.x, front.z);
+                        Vector3::new(front.x, (front.y - 0.018).min(bed - burial), front.z)
+                    } else if r == 0.0 {
+                        // At the lip, on its rock.
+                        Vector3::new(front.x, (front.y - 0.018).min(rock_height), rock_z)
                     } else {
+                        // Falling: the depth over the lip, thinning as it speeds up, set in toward
+                        // the cliff, never into its rock (plant_life's `drop_back`).
                         let e = 1.0e-3;
                         let side = place((u + e).min(1.0), r) - place((u - e).max(0.0), r);
                         let down = place(u, r + 0.01) - place(u, (r - 0.01).max(0.0));
                         let inward = side.cross(&down).try_normalize(1e-9).unwrap_or(Vector3::z());
-                        // (Toward the cliff where it falls, down where it still runs level.)
-                        if inward.z - inward.y < 0.0 { -inward } else { inward }
+                        // (Toward the cliff.)
+                        let inward = if inward.z - inward.y < 0.0 { -inward } else { inward };
+                        let thickness = falling_thickness(top - rock_height, t);
+                        let mut back = front + inward * thickness;
+                        back.z = back.z.min(rock_z);
+                        // The underside tucked in under the falling edges, so each flank shows a
+                        // rounded shoulder from the side (plant_life fd335b4).
+                        let across = 2.0 * u - 1.0;
+                        back.x -= across.powi(9) * 0.40 * (thickness - 0.018).max(0.0) * (t / 0.13).clamp(0.0, 1.0);
+                        back
                     };
-                    at += inward * thick;
                 }
                 // Clear on the level water and over the crest, aerating within half its fall.
                 let fraction = (t / 0.47).clamp(0.0, 1.0);
@@ -569,6 +580,18 @@ pub(crate) fn curtain(terrain: &Terrain, top: f32, bottom: f32, landing: f32, jo
         wall(k + 1, k);
     }
     (points, triangles)
+}
+
+/// How thick the falling water is, `t` of the way through its fall, with `depth` over the lip
+/// where it left (plant_life fd335b4's `falling_thickness`): the depth stretched thinner as it
+/// speeds up - but where the bed pinches out at the banks, once airborne, surface tension gathers
+/// the edges into thicker strands down both flanks.
+pub fn falling_thickness(depth: f32, t: f32) -> f32 {
+    let stretched = depth.max(0.0) / (1.0 + 16.0 * t * t).sqrt();
+    let growth = (t / 0.13).clamp(0.0, 1.0);
+    let growth = growth * growth * (3.0 - 2.0 * growth);
+    let edge = 0.018 + growth * (0.125 + 0.055 * (PI * t).sin());
+    stretched.max(edge)
 }
 
 /// The whitewater scattered downstream (east) of where the curtain lands at `landing`, as the
@@ -692,6 +715,16 @@ mod tests {
     use super::*;
 
     #[test]
+    fn falling_water_keeps_strands_down_its_flanks() {
+        // Over the middle, the depth over the lip, thinning as it falls.
+        assert!((falling_thickness(2.0, 0.0) - 2.0).abs() < 1e-6);
+        assert!(falling_thickness(2.0, 0.5) < falling_thickness(2.0, 0.2));
+        // At the banks, nothing over the lip: a film at first, then a strand 12.5 to 18 cm thick.
+        assert!((falling_thickness(0.0, 0.0) - 0.018).abs() < 1e-6);
+        assert!((falling_thickness(0.0, 0.5) - 0.198).abs() < 1e-3);
+    }
+
+    #[test]
     fn the_curtain_falls_from_the_lip_to_the_river_out_from_the_cliff() {
         let landing = terrain::cliff_z(terrain::FALL_X) - terrain::landing_out();
         let terrain = Terrain::new(crate::game::SEED);
@@ -709,9 +742,13 @@ mod tests {
         }
         let open = sides.values().filter(|&&k| k != 2).count();
         assert_eq!(open, 2 * 96 + 2, "{open} open sides");
-        // Clear where it joins, its back right under its front there.
+        // Clear where it joins, its back straight under its front there, on the upper river's bed
+        // (plant_life 3a2013a: the full channel depth feeds the drop).
         let half = points.len() / 2;
-        assert!(points[48].air == 0.0 && (points[48].position - points[half + 48].position).norm() < 0.01);
+        let (front, back) = (points[48].position, points[half + 48].position);
+        let bed = terrain.upper_bed(front.x, front.z);
+        assert!(points[48].air == 0.0 && (front.xz() - back.xz()).norm() < 1e-4, "{front:?} over {back:?}");
+        assert!(back.y < front.y - 0.5 && (back.y - bed).abs() <= terrain::UPPER_BED_OVERLAP + 1e-3, "{back:?} on the bed at {bed}");
         let top = vertices.iter().map(|p| p.y).fold(f32::MIN, f32::max);
         let low = vertices.iter().map(|p| p.y).fold(f32::MAX, f32::min);
         assert!((top - 30.2).abs() < 0.05 && low <= terrain::RIVER_WATER - SUBMERGED_FOOT + 1e-4, "{top} to {low}");
@@ -731,11 +768,15 @@ mod tests {
         // Every point of it out in front of the cliff's face (whose relief stands under a meter out
         // there), the lower the further - but for where it begins, on the upper river's level
         // water, before the lip.
-        for p in &vertices {
+        for (index, p) in vertices.iter().enumerate() {
             let out = terrain::cliff_z(p.x) - p.z;
             assert!(out > -terrain::JOIN_DISTANCE - 0.35, "{p:?} behind the lip");
-            if out < -0.5 {
-                assert!(p.y > 30.2 - SHEET - 0.01, "{p:?} behind the lip, under the water");
+            // Behind the lip, its underside on the upper river's bed, buried no more than plant_life
+            // buries it (3a2013a) - or just under its surface, where that tucks into the bank.
+            if index >= half && out < -0.5 {
+                let bed = terrain.upper_bed(p.x, p.z);
+                let surface = vertices[index - half].y;
+                assert!(p.y > bed - terrain::UPPER_BED_OVERLAP - 0.01 || (p.y - (surface - 0.018)).abs() < 1e-4, "{p:?} under the bed at {bed}");
             }
             if p.y < 28.0 {
                 assert!(out > 0.55, "{p:?} only {out} m out from the cliff");

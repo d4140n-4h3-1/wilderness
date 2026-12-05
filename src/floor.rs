@@ -96,7 +96,7 @@ const fn plant(
 }
 
 /// Every plant of the forest floor.
-pub const PLANTS: [Kind; 22] = [
+pub const PLANTS: [Kind; 24] = [
     plant("Bilberry", "data/plants/bilberry.glb", wind::SHRUB, 0.67, (1.0, 5.0), 10.0, (0.7, 1.3), 0.38),
     plant("Common heather", "data/plants/common-heather.glb", wind::SHRUB, 0.6, (3.0, 0.3), 12.0, (0.7, 1.3), 0.5),
     plant("Common broom", "data/plants/common-broom.glb", wind::SHRUB, 1.9, (0.8, 0.05), 18.0, (0.7, 1.2), 1.1),
@@ -114,6 +114,8 @@ pub const PLANTS: [Kind; 22] = [
     plant("Oxeye daisy", "data/plants/oxeye-daisy.glb", wind::WILDFLOWER, 0.55, (2.0, 0.1), 9.0, (0.9, 1.2), 0.22),
     plant("English bluebell", "data/plants/english-bluebell.glb", wind::WILDFLOWER, 0.41, (0.6, 2.0), 8.0, (0.9, 1.3), 0.3),
     plant("Common poppy", "data/plants/common-poppy.glb", wind::WILDFLOWER, 0.68, (1.0, 0.0), 10.0, (0.9, 1.2), 0.3),
+    // plant_life d663464: wild garlic carpets the shade of broad-leaved woods in spring.
+    plant("Wild garlic", "data/plants/wild-garlic.glb", wind::WILDFLOWER, 0.41, (0.1, 2.2), 12.0, (0.85, 1.25), 0.25),
     // plant_life's woodland grass cards: clumps of three crossed cards, six triangles each, for
     // covering bare soil. They grow in the ground cover alone (see [`COVER`]), so none here.
     plant("Woodland grass carpet", "data/plants/woodland-grass-carpet.glb", wind::GRASS, 0.20, (0.0, 0.0), 6.0, (0.8, 1.25), 0.32),
@@ -123,6 +125,8 @@ pub const PLANTS: [Kind; 22] = [
     // [`BANK_GRASSES`]), so none here.
     plant("Floating sweet-grass", "data/plants/floating-sweet-grass.glb", wind::GRASS, 0.46, (0.0, 0.0), 6.0, (0.72, 1.02), 0.5),
     plant("Creeping bent", "data/plants/creeping-bent.glb", wind::GRASS, 0.23, (0.0, 0.0), 6.0, (0.65, 1.25), 0.42),
+    // plant_life d663464's stream-bank herb, among them.
+    plant("Water mint", "data/plants/water-mint.glb", wind::WILDFLOWER, 0.50, (0.0, 0.0), 6.0, (0.75, 1.15), 0.3),
 ];
 
 /// A kind of rock, and the box the player bumps into, if any: its half extents at the model's
@@ -263,11 +267,13 @@ const DAMP: f32 = 2.5;
 /// water), the range of its size, and about how far apart along the bank. Floating sweet-grass
 /// where the water is only a few centimeters deep ([`SHALLOW`]), its blades trailing on it;
 /// creeping bent in broken mats on the mud just above the waterline; and tufted hairgrass's
-/// taller tussocks scattered along the damp upper edge.
-const BANK_GRASSES: [(&str, (f32, f32), (f32, f32), f32); 3] = [
+/// taller tussocks scattered along the damp upper edge. And plant_life d663464's water mint, a
+/// stream-bank herb, in clumps at the water's very edge.
+const BANK_GRASSES: [(&str, (f32, f32), (f32, f32), f32); 4] = [
     ("Floating sweet-grass", (-0.30, -0.025), (0.72, 1.02), 0.55),
     ("Creeping bent", (0.12, 0.46), (0.65, 1.25), 0.35),
     ("Tufted hairgrass", (0.43, 1.05), (0.52, 0.94), 0.94),
+    ("Water mint", (0.0, 0.40), (0.75, 1.15), 1.3),
 ];
 /// How deep the water floating sweet-grass grows in, least and most, in meters: the deeper runs
 /// and the crossings stay open.

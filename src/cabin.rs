@@ -29,14 +29,14 @@
 
 use crate::{random::Random, terrain::Terrain};
 use fyrox::{
-    core::algebra::{UnitQuaternion, Vector2, Vector3, Vector4},
+    core::algebra::{Point3, UnitQuaternion, Vector2, Vector3, Vector4},
     graph::SceneGraph,
     resource::model::{ModelResource, ModelResourceExtension},
     scene::{
         Scene,
         base::BaseBuilder,
-        collider::{ColliderBuilder, ColliderShape, GeometrySource},
-        graph::Graph,
+        collider::{Collider, ColliderBuilder, ColliderShape, GeometrySource},
+        graph::{Graph, physics::RayCastOptions},
         mesh::Mesh,
         node::Node,
         rigidbody::{RigidBodyBuilder, RigidBodyType},
@@ -270,6 +270,7 @@ impl Cabin {
         let mut door = Door {
             hinge,
             body,
+            collider,
             turn: UnitQuaternion::from_axis_angle(&Vector3::y_axis(), self.yaw),
             hinge_at: graph[hinge].global_position(),
             seconds: 0.0,
@@ -344,8 +345,9 @@ pub fn door_degrees(open: f32, wind: f32, seconds: f32) -> f32 {
 pub struct Door {
     /// Its mesh, its origin on the hinge.
     hinge: Handle<Node>,
-    /// The board in the player's way.
+    /// The board in the player's way, and its collider.
     body: Handle<Node>,
+    collider: Handle<Collider>,
     /// The cabin's turn, and where the hinge is, in the world.
     turn: UnitQuaternion<f32>,
     hinge_at: Vector3<f32>,
@@ -368,6 +370,32 @@ impl Door {
     /// Whether the player's eyes at `eye`, looking along `look` (a unit vector), meet it within
     /// reach: where they can take hold of it.
     pub fn within_reach(&self, eye: Vector3<f32>, look: Vector3<f32>) -> bool {
+        self.reached_at(eye, look).is_some()
+    }
+
+    /// Whether the player's eyes at `eye`, looking along `look`, meet it within reach with nothing
+    /// in between - a wall, past the doorway - but the player themselves (`player`).
+    pub fn in_sight(&self, graph: &Graph, eye: Vector3<f32>, look: Vector3<f32>, player: Handle<Collider>) -> bool {
+        let Some(distance) = self.reached_at(eye, look) else {
+            return false;
+        };
+        let mut hits = Vec::new();
+        graph.physics.cast_ray(
+            RayCastOptions {
+                ray_origin: Point3::from(eye),
+                ray_direction: look,
+                max_len: distance,
+                groups: Default::default(),
+                sort_results: false,
+            },
+            &mut hits,
+        );
+        hits.iter().all(|hit| hit.collider == player || hit.collider == self.collider)
+    }
+
+    /// How far along `look` from `eye` the player's eyes meet it, within reach; None if they do
+    /// not.
+    fn reached_at(&self, eye: Vector3<f32>, look: Vector3<f32>) -> Option<f32> {
         let leaf = self.turn * UnitQuaternion::from_axis_angle(&Vector3::y_axis(), self.degrees.to_radians());
         // In the leaf's own space, from the middle of the board.
         let from = leaf.inverse() * (eye - self.hinge_at) - LEAF_MIDDLE;
@@ -377,7 +405,7 @@ impl Door {
         for axis in 0..3 {
             if along[axis].abs() < 1e-6 {
                 if from[axis].abs() > half[axis] {
-                    return false;
+                    return None;
                 }
                 continue;
             }
@@ -386,7 +414,7 @@ impl Door {
             near = near.max(a.min(b));
             far = far.min(a.max(b));
         }
-        near <= far
+        (near <= far).then_some(near)
     }
 
     /// Takes hold of it, if the player's eyes at `eye`, looking along `look` (a unit vector),
@@ -519,6 +547,7 @@ mod tests {
         let mut door = Door {
             hinge: Handle::NONE,
             body: Handle::NONE,
+            collider: Handle::NONE,
             turn: UnitQuaternion::identity(),
             hinge_at: Vector3::zeros(),
             seconds: 0.0,

@@ -1,0 +1,19 @@
+{
+  "levels": [
+    {
+      "level": 0,
+      "file": "european-beech.glb",
+      "triangles": 6928
+    },
+    {
+      "level": 1,
+      "file": "european-beech-lod1.glb",
+      "triangles": 4902
+    },
+    {
+      "level": 2,
+      "file": "european-beech-lod2.glb",
+      "triangles": 3255
+    }
+  ]
+}

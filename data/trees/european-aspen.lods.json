@@ -1,0 +1,19 @@
+{
+  "levels": [
+    {
+      "level": 0,
+      "file": "european-aspen.glb",
+      "triangles": 5794
+    },
+    {
+      "level": 1,
+      "file": "european-aspen-lod1.glb",
+      "triangles": 4095
+    },
+    {
+      "level": 2,
+      "file": "european-aspen-lod2.glb",
+      "triangles": 2732
+    }
+  ]
+}

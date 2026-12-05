@@ -19,6 +19,7 @@
 //! bare, and WILDERNESS_COVER=0 only the ground cover out of it.
 
 mod bed;
+mod bee_nest;
 mod cabin;
 mod cliff;
 mod day;

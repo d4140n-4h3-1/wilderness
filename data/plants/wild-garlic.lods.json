@@ -1,0 +1,19 @@
+{
+  "levels": [
+    {
+      "level": 0,
+      "file": "wild-garlic.glb",
+      "triangles": 3064
+    },
+    {
+      "level": 1,
+      "file": "wild-garlic-lod1.glb",
+      "triangles": 1777
+    },
+    {
+      "level": 2,
+      "file": "wild-garlic-lod2.glb",
+      "triangles": 828
+    }
+  ]
+}

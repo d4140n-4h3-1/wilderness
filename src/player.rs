@@ -1,5 +1,6 @@
 //! The player: a capsule-shaped rigid body that walks, runs, jumps, wades and swims, with a
-//! camera at eye height that the mouse turns.
+//! camera at eye height that the mouse turns. With no clip on (the console's `tnc`), it flies
+//! instead: no gravity, through everything, the way it looks.
 
 use fyrox::{
     core::{
@@ -45,6 +46,9 @@ const WATER_DRAG: f32 = 3.0;
 const WADING: f32 = 0.6;
 /// How fast the player leaves the ground when jumping, in meters per second.
 const JUMP: f32 = 4.8;
+/// How fast the player flies with no clip, and with Shift held, in meters a second.
+const NOCLIP: f32 = 8.0;
+const NOCLIP_FAST: f32 = 24.0;
 /// How quickly the player can change direction in the air, as a share per second.
 const AIR_CONTROL: f32 = 2.0;
 /// Radians the view turns per mouse count.
@@ -65,6 +69,8 @@ struct Held {
     right: bool,
     run: bool,
     jump: bool,
+    /// Ctrl: down, flying with no clip.
+    down: bool,
 }
 
 #[derive(Debug, Default, Clone, PartialEq)]
@@ -78,6 +84,8 @@ pub struct Player {
     held: Held,
     /// Whether the player is swimming.
     swimming: bool,
+    /// Whether no clip is on: flying through everything, gravity off.
+    noclip: bool,
 }
 
 impl Player {
@@ -164,6 +172,11 @@ impl Player {
         (camera.look_vector(), -camera.side_vector())
     }
 
+    /// The player's collider.
+    pub fn collider(&self) -> Handle<Collider> {
+        self.collider
+    }
+
     /// The camera, which looks along its +z with +x to the left of the screen.
     pub fn camera(&self) -> Handle<Node> {
         self.camera
@@ -195,6 +208,7 @@ impl Player {
             KeyCode::KeyD | KeyCode::ArrowRight => &mut self.held.right,
             KeyCode::ShiftLeft | KeyCode::ShiftRight => &mut self.held.run,
             KeyCode::Space => &mut self.held.jump,
+            KeyCode::ControlLeft | KeyCode::ControlRight => &mut self.held.down,
             _ => return false,
         };
         *held = down;
@@ -206,6 +220,22 @@ impl Player {
         self.held = Held::default();
     }
 
+    /// Whether no clip is on.
+    pub fn noclip(&self) -> bool {
+        self.noclip
+    }
+
+    /// Turns no clip on or off: gravity off and the player passing through everything, or back
+    /// to walking, falling from wherever they are.
+    pub fn set_noclip(&mut self, graph: &mut Graph, on: bool) {
+        self.noclip = on;
+        self.swimming = false;
+        graph[self.collider].set_is_sensor(on);
+        let body = &mut graph[self.body];
+        body.set_gravity_scale(if on { 0.0 } else { 1.0 });
+        body.set_lin_vel(Vector3::zeros());
+    }
+
     /// Moves the player on by `dt` seconds, as the held keys say, in `water` (its surface's
     /// height and its current - see `Terrain::water_at`) where their feet are, if any.
     pub fn update(&mut self, graph: &mut Graph, water: Option<(f32, Vector2<f32>)>, dt: f32) {
@@ -214,6 +244,10 @@ impl Player {
                 * UnitQuaternion::from_axis_angle(&Vector3::x_axis(), self.pitch),
         );
 
+        if self.noclip {
+            self.fly(graph);
+            return;
+        }
         let grounded = self.grounded(graph);
         // The camera looks along +z, and +x is to its left.
         let forward = Vector3::new(self.yaw.sin(), 0.0, self.yaw.cos());
@@ -271,6 +305,22 @@ impl Player {
             velocity.x += (wish.x - velocity.x) * share;
             velocity.z += (wish.z - velocity.z) * share;
         }
+        body.set_lin_vel(velocity);
+    }
+
+    /// Flies the way the player looks, Space up and Ctrl down, stopping where the keys are let go.
+    fn fly(&mut self, graph: &mut Graph) {
+        let axis = |plus: bool, minus: bool| plus as i8 as f32 - minus as i8 as f32;
+        let look = Vector3::new(self.yaw.sin() * self.pitch.cos(), -self.pitch.sin(), self.yaw.cos() * self.pitch.cos());
+        let right = Vector3::new(-self.yaw.cos(), 0.0, self.yaw.sin());
+        let mut velocity = look * axis(self.held.forward, self.held.back)
+            + right * axis(self.held.right, self.held.left)
+            + Vector3::y() * axis(self.held.jump, self.held.down);
+        if let Some(direction) = velocity.try_normalize(f32::EPSILON) {
+            velocity = direction * if self.held.run { NOCLIP_FAST } else { NOCLIP };
+        }
+        let body = &mut graph[self.body];
+        body.set_gravity_scale(0.0);
         body.set_lin_vel(velocity);
     }
 

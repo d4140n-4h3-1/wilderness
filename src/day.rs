@@ -17,8 +17,10 @@ use fyrox::core::{
     log::Log,
 };
 
-/// How long a whole day takes, in minutes: an hour of it a minute.
-const DAY_MINUTES: f32 = 24.0;
+/// How long a whole day takes, in minutes: three minutes an hour, twenty times real time, the
+/// timescale of Skyrim and Fallout 4 - slow enough that the sun and the shadows are not seen to
+/// move, only found moved.
+const DAY_MINUTES: f32 = 72.0;
 /// The hour a day starts at: the morning, the day ahead.
 const START_HOUR: f32 = 9.0;
 /// The date the forest starts on, month and day: mid-October, the birches and larches turning

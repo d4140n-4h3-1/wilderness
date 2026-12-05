@@ -48,10 +48,12 @@ const SHAPE: [(f32, f32); 6] = [(-0.50, 0.0), (-0.24, -0.39), (0.10, -0.50), (0.
 const CHUNK: f32 = 48.0;
 /// Which trees drop leaves that lie, by species name, and their leaves' material (see
 /// `seasons.rs`): the broad-leaved ones; the larch's needles are too fine to show.
-const SHEDS: [(&str, &str); 5] = [
+const SHEDS: [(&str, &str); 7] = [
     ("Silver birch", "Silver Birch Leaves"),
     ("Rowan", "Rowan Leaves"),
     ("English oak", "English Oak Leaves"),
+    ("European beech", "European beech Leaves"),
+    ("European aspen", "European aspen Leaves"),
     ("Common alder", "Common alder Leaves"),
     ("White willow", "White willow Leaves"),
 ];

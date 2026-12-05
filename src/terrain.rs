@@ -864,6 +864,15 @@ impl Terrain {
         self.land(x, cliff_z(x) + step(x) + 0.05)
     }
 
+    /// Where to stand at `x`, `z`: on the ground there - unless that is in the cliff's rock, from
+    /// its face's line back to where the plateau's ground begins, where [`Terrain::height`] is
+    /// still the ledge's at its foot: then just behind it, on the plateau.
+    pub fn standing_place(&self, x: f32, z: f32) -> Vector3<f32> {
+        let back = cliff_z(x) + step(x);
+        let z = if z > cliff_z(x) && z < back + 0.3 { back + 0.3 } else { z };
+        Vector3::new(x, self.height(x, z), z)
+    }
+
     /// The rock of the lip at `x`: the cliff's rim, its height and where it stands along z - what
     /// the upper river's water goes over (the prototype's plateau rim, 76a79b1).
     pub fn lip_rock(&self, x: f32) -> (f32, f32) {
@@ -1811,6 +1820,22 @@ pub fn plateau(x: f32) -> f32 {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn nobody_is_stood_in_the_cliffs_rock() {
+        let terrain = Terrain::new(crate::game::SEED);
+        for x in [-60.0, -20.0, 10.0, 45.0] {
+            let face = cliff_z(x);
+            // Just behind the face's line: on the plateau, not at the ledge's height inside it.
+            let place = terrain.standing_place(x, face + 0.5 * step(x));
+            assert!(place.z >= face + step(x) && place.y > terrain.cliff_foot(x) + 10.0, "{place:?} at x {x}");
+            // In front of the face, and well back on the plateau: just where asked.
+            for z in [face - 4.0, face + step(x) + 6.0] {
+                let place = terrain.standing_place(x, z);
+                assert_eq!((place.z, place.y), (z, terrain.height(x, z)));
+            }
+        }
+    }
+
     use super::*;
 
     #[test]

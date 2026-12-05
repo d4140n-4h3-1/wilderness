@@ -429,9 +429,14 @@ impl Water {
             let frame = Vector4::new(crate::terrain::FALL_X, top, drop, crate::terrain::FALL_WIDTH);
             let spread = crate::falls::spread(drop);
             let (low, high) = crate::falls::mist_bounds();
+            // The depth over the lip's rock at the falls' middle (plant_life 3a2013a's
+            // `drop_center_thickness_at_lip_m`).
+            let lip_depth = (top - terrain.lip_rock(crate::terrain::FALL_X).0).max(0.018);
+            Log::info(format!("Fern Falls: {lip_depth:.2} m deep over the lip"));
             for ribbon in &ribbons {
                 let mut material = ribbon.material.data_ref();
                 material.set_property("fallsFrame", frame);
+                material.set_property("lipDepth", lip_depth);
                 material.set_property("fallsSpread", spread);
                 material.set_property("mistMin", low);
                 material.set_property("mistMax", high);
@@ -527,7 +532,17 @@ impl Water {
 /// "Freshwater absorption and scatter" (eeb58c9) - its absorption, (1 - its colour (0.26, 0.72,
 /// 0.77)) times its density 0.30, and its sediment's scattering, its colour (0.51, 0.67, 0.59)
 /// times its density 0.11, out of the view straight through.
-const FRESHWATER: Vector3<f32> = Vector3::new(0.74 * 0.30 + 0.51 * 0.11, 0.28 * 0.30 + 0.67 * 0.11, 0.23 * 0.30 + 0.59 * 0.11);
+///
+/// Wilderness: times [`TURBIDITY`], so that the deeper the water, the less of its bed shows: at
+/// plant_life's own density a 4 m deep river still showed half its bed.
+const FRESHWATER: Vector3<f32> = Vector3::new(
+    (0.74 * 0.30 + 0.51 * 0.11) * TURBIDITY,
+    (0.28 * 0.30 + 0.67 * 0.11) * TURBIDITY,
+    (0.23 * 0.30 + 0.59 * 0.11) * TURBIDITY,
+);
+/// How much more the game's water takes out of the view of its bed than plant_life's freshwater:
+/// a bed half a meter down plain, one 2 m down dim and green, one 4 m down all but gone.
+const TURBIDITY: f32 = 2.5;
 
 fn water_material(shader: &ShaderResource, mirror: f32) -> MaterialResource {
     let mut material = Material::from_shader(shader.clone());

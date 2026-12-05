@@ -1,0 +1,19 @@
+{
+  "levels": [
+    {
+      "level": 0,
+      "file": "water-mint.glb",
+      "triangles": 11305
+    },
+    {
+      "level": 1,
+      "file": "water-mint-lod1.glb",
+      "triangles": 6513
+    },
+    {
+      "level": 2,
+      "file": "water-mint-lod2.glb",
+      "triangles": 2984
+    }
+  ]
+}
