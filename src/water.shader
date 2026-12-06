@@ -81,6 +81,21 @@
                 // Wilderness: how deep the upper river is over the lip's rock at the middle of the
                 // falls: the depth the drop carries over the edge.
                 (name: "lipDepth", kind: Float(value: 1.8)),
+                (name: "fallsLaunch", kind: Float(value: 14.0)),
+                // Wilderness: Fern River's wind ripples (see `water::wind_ripples`): each wave's
+                // wavevector over x and z, its height and its phase; their beats' phases.
+                (name: "windRipples", kind: Vector4Array(value: [], max_len: 32)),
+                // (How they lie on this water: 0 not at all, 1 in place of its own waves, 2 over
+                // them.)
+                (name: "windRippleMode", kind: Float(value: 0.0)),
+                (name: "windRippleTurns", kind: Vector4Array(value: [], max_len: 8)),
+                // Where they turn with the wind about, along x and z, and their beat's
+                // wavevector; the wind over the water about the eye, as much as it roughens it,
+                // on a grid (13 a side), and the grid's corner, its step, and how high the long
+                // waves stand.
+                (name: "windPivot", kind: Vector4(value: (0.0, 0.0, 0.0, 0.0))),
+                (name: "windGrid", kind: Vector4Array(value: [], max_len: 43)),
+                (name: "windGridFrame", kind: Vector4(value: (0.0, 0.0, 8.0, 1.0))),
                 // Along-channel coordinate at the upper river's join with the curtain.
                 (name: "upperJoinDistance", kind: Float(value: -1.0)),
                 // Wilderness: the falls' mist (see `mist.shader`): its box, how dense, the time
@@ -608,8 +623,61 @@
                     // Wilderness: the falls' crest smoother, its ripples' bump 56% less at most
                     // (plant_life 80a17a9), so it mirrors the sky at a grazing look.
                     let crestRipples = mix(1.0 - 0.56 * crest, 0.35, quietWater);
-                    let channelNormal = normalize(mix(upward, mix(upward, tangentNormal, 0.72)
+                    var channelNormal = normalize(mix(upward, mix(upward, tangentNormal, 0.72)
                         + vec3f(-capillary.x, 0.0, -capillary.y), crestRipples));
+                    // Wilderness: Fern River's surface broken by the wind's ripples instead
+                    // (plant_life b2c5f12: its normal map in place of the water's bump) - long
+                    // crests across the wind and a weaker set crossing them, each swelling and
+                    // fading along a slow beat, running downwind and carried downstream (see
+                    // `water::WindRipples`): the long ones as high as the wind has lately been,
+                    // the fine ones as high as it is here and now, so gusts darken the water in
+                    // passing patches. Each wave let go as it grows too fine for a pixel to show;
+                    // the slope it would have given kept, as roughness, for the sun's highlight
+                    // (Toksvig's), so that the river far off glitters as broadly as it does near,
+                    // rather than turning to a mirror.
+                    let ripplePixel = max(length(fwidth(worldPosition.xz)), 0.0001);
+                    var rippleVariance = 0.0;
+                    // (Over the upper river's own waves, and gone from its crest and its falls.)
+                    let rippleWeight = select(1.0, (1.0 - sheetWeight) * (1.0 - clamp(crest, 0.0, 1.0)), properties.windRippleMode > 1.5);
+                    if (properties.windRippleMode > 0.5) {
+                        let at = worldPosition.xz - properties.windPivot.xy;
+                        let beatK = properties.windPivot.zw;
+                        // The wind here, between the grid's four nearest samples (at its edge
+                        // beyond it).
+                        let frame = properties.windGridFrame;
+                        let cell = clamp((worldPosition.xz - frame.xy) / frame.z, vec2f(0.0), vec2f(11.999));
+                        let corner = vec2u(floor(cell));
+                        let within = cell - floor(cell);
+                        var near = array<f32, 4>(0.0, 0.0, 0.0, 0.0);
+                        for (var c = 0u; c < 4u; c += 1u) {
+                            let n = (corner.y + c / 2u) * 13u + corner.x + c % 2u;
+                            near[c] = properties.windGrid[n / 4u][n % 4u];
+                        }
+                        let gusting = mix(mix(near[0], near[1], within.x), mix(near[2], near[3], within.x), within.y);
+                        var slope = vec2f(0.0);
+                        for (var i = 0u; i < 32u; i += 1u) {
+                            let wave = properties.windRipples[i];
+                            let kLength = length(wave.xy);
+                            let height = wave.z * select(gusting, frame.w, i < 16u) * rippleWeight;
+                            let seen = 1.0 - smoothstep(0.9, 2.4, kLength * ripplePixel);
+                            // (A beaten sine's mean square slope: (h k)² / 2, by the beat's mean
+                            // square, 0.72² + 0.28² / 2.)
+                            rippleVariance += (1.0 - seen * seen) * 0.5 * 0.5576 * (height * kLength) * (height * kLength);
+                            if (seen <= 0.0) {
+                                continue;
+                            }
+                            let turn = properties.windRippleTurns[i / 4u][i % 4u];
+                            let theta = dot(wave.xy, at) + wave.w;
+                            let psi = dot(beatK, at) + turn;
+                            let beat = 0.72 + 0.28 * sin(psi);
+                            slope += seen * height * (0.28 * cos(psi) * sin(theta) * beatK + beat * cos(theta) * wave.xy);
+                        }
+                        if (properties.windRippleMode > 1.5) {
+                            channelNormal = normalize(channelNormal + vec3f(-slope.x, 0.0, -slope.y));
+                        } else {
+                            channelNormal = normalize(vec3f(-slope.x, 1.0, -slope.y));
+                        }
+                    }
 
                     // How wide a pixel is here, in rain's cells (see below): taken before any pixel
                     // returns, as derivatives must be.
@@ -779,7 +847,15 @@
                     }
                     let grazing = 1.0 - clamp(dot(normal, viewDir), 0.0, 1.0);
                     let grazing2 = grazing * grazing;
-                    let fresnel = 0.0204 + 0.9796 * grazing2 * grazing2 * grazing;
+                    // Wilderness: Fern River's water as plant_life cdf1655 sets it: its specular
+                    // level at .62 (Blender's F0 by 2 x .62) under a clear coat - weight .40, IOR
+                    // 1.333 - on the same ripples; the coat's share of the light taken from the
+                    // water's below it, as Blender's layering does.
+                    let fernRiver = properties.depthTint > 1.5 && !inSheet;
+                    let schlick = grazing2 * grazing2 * grazing;
+                    let coatFresnel = select(0.0, 0.40 * (0.0204 + 0.9796 * schlick), fernRiver);
+                    let baseF0 = select(0.0204, 0.0204 * 1.24, fernRiver);
+                    let fresnel = (baseF0 + (1.0 - baseF0) * schlick) * (1.0 - coatFresnel) + coatFresnel;
                     let reflected = reflect(-viewDir, normal);
 
                     // Analytic sky reflection and a broad, broken highlight from the main light.
@@ -816,6 +892,23 @@
                         let sheetGlint = pow(clamp(dot(reflected, sun), 0.0, 1.0), lobe)
                             * min((lobe + 2.0) / 107.0, 4.0);
                         highlight = mix(highlight, sheetGlint, sheetWeight);
+                    } else if (fernRiver) {
+                        // Wilderness: Fern River's highlight as plant_life's water's: the water's
+                        // own lobe (roughness .105, cdf1655; was .17, b2c5f12) at its raised
+                        // specular level, and the coat's sharper one (roughness .08) at its weight
+                        // - each in the old highlight's terms, F0 .0204 - both widened by the
+                        // wind's ripples too fine to draw here.
+                        let cosSun = clamp(dot(reflected, sun), 0.0, 1.0);
+                        let baseLobe = clamp(0.5 / (0.105 * 0.105 * 0.105 * 0.105 + rippleVariance) - 0.5, 4.0, 20000.0);
+                        let coatLobe = clamp(0.5 / (0.08 * 0.08 * 0.08 * 0.08 + rippleVariance) - 0.5, 4.0, 20000.0);
+                        highlight = 1.24 * (1.0 - 0.4 * 0.0204) * pow(cosSun, baseLobe) * min((baseLobe + 2.0) / 107.0, 4.0)
+                            + 0.40 * pow(cosSun, coatLobe) * min((coatLobe + 2.0) / 107.0, 4.0);
+                    } else if (properties.windRippleMode > 0.5) {
+                        // Wilderness: the other waters' highlight as sharp as ever (a lobe of
+                        // 105), widened by the wind's ripples too fine to draw here.
+                        let a2 = 0.5 / 105.5 + rippleVariance;
+                        let lobe = clamp(0.5 / a2 - 0.5, 4.0, 20000.0);
+                        highlight = pow(clamp(dot(reflected, sun), 0.0, 1.0), lobe) * min((lobe + 2.0) / 107.0, 4.0);
                     }
                     highlight *= smoothstep(0.015, 0.16, sun.y)
                                * mix(0.45 + 0.55 * broadWeight, 1.0, junctionWeight);
@@ -855,7 +948,10 @@
                         let reach = 1.0 - pow(lampDistance / place.w, 2.0);
                         let halfway = normalize(towardLamp + viewDir);
                         let facing = max(dot(normal, halfway), 0.0);
-                        let lampFresnel = 0.0204 + 0.9796 * pow(1.0 - clamp(dot(viewDir, halfway), 0.0, 1.0), 5.0);
+                        let lampSchlick = pow(1.0 - clamp(dot(viewDir, halfway), 0.0, 1.0), 5.0);
+                        // (Fern River's coat over its water, as above.)
+                        let lampCoat = select(0.0, 0.40 * (0.0204 + 0.9796 * lampSchlick), fernRiver);
+                        let lampFresnel = (baseF0 + (1.0 - baseF0) * lampSchlick) * (1.0 - lampCoat) + lampCoat;
                         lampGlint += color.rgb * aimed * reach * reach * lampFresnel
                             * (16.0 * pow(facing, 400.0) + 2.7 * pow(facing, 60.0));
                     }
@@ -878,7 +974,9 @@
                             tint = mix(upperTint, poolTint, quietWater * (1.0 - shallow) * 0.78);
                         } else {
                             let shallow = pow(1.0 - clamp(bedDepth / 1.35, 0.0, 1.0), 1.6);
-                            tint = vec3f(0.018 + 0.10 * shallow, 0.075 + 0.07 * shallow, 0.076 + 0.024 * shallow);
+                            // (plant_life b2c5f12's muted blue-green, varying a little along it.)
+                            let variation = 0.004 * sin(1.3 * worldPosition.z - 0.41 * worldPosition.x);
+                            tint = vec3f(0.025 + 0.090 * shallow, 0.061 + 0.068 * shallow, 0.078 + 0.037 * shallow) + variation;
                         }
                         // What it does not let through, it scatters as a surface its colour does.
                         body = tint * mix(0.22, 1.0, daylight) * surfaceLight;
@@ -893,16 +991,17 @@
                     // (The depth over the lip across it: this upper river's, which is still half
                     // as deep at its steep banks as in its middle (plant_life's pinches out to
                     // nothing there, and a curtain that thin at its edges showed only its side
-                    // walls, as lines apart from it); then plant_life fd335b4's
-                    // `falling_thickness`, strands of water gathering down both flanks once
-                    // airborne.)
+                    // walls, as lines apart from it); then the curtain's own thickness, as
+                    // plant_life 10e5c31 measures it off the geometry: once airborne, the flanks
+                    // taking their depth from further in, and the flow kept as it speeds up.)
                     // (Across it as wide as it has spread by here.)
                     let spreadWidth = properties.fallsFrame.w * (1.0 + properties.fallsSpread * fallen * fallen * fallen * fallen);
                     let acrossLip = clamp(2.0 * acrossFall / max(spreadWidth, 0.01), -1.0, 1.0);
-                    let lipHere = properties.lipDepth * (1.0 - 0.5 * acrossLip * acrossLip);
-                    let strand = smoothstep(0.0, 0.13, fallen);
-                    let sheetDepth = max(lipHere / sqrt(1.0 + 16.0 * fallen * fallen),
-                                         0.018 + strand * (0.125 + 0.055 * sin(3.14159265 * fallen)));
+                    let acrossSq = acrossLip * acrossLip;
+                    let acrossDepth = acrossLip - acrossLip * acrossSq * acrossSq * acrossSq * 0.46 * smoothstep(0.0, 0.14, fallen);
+                    let lipHere = properties.lipDepth * (1.0 - 0.5 * acrossDepth * acrossDepth);
+                    let speedUp = properties.fallsLaunch * fallen;
+                    let sheetDepth = max(lipHere / sqrt(1.0 + speedUp * speedUp), 0.018);
                     var coverage = 1.0 - 0.97 * exp(-2.8 * mix(levelDepth, sheetDepth, sheetWeight));
                     coverage += (1.0 - coverage) * aeration * 0.72 * fallMask;
                     if (properties.depthTint > 0.5) {

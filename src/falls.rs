@@ -64,6 +64,10 @@ const FOAM_SPREAD: f32 = 1.5;
 const PROTOTYPE_DROP: f32 = 8.6;
 /// How many times the prototype's its edges are ragged, at most, however much further it falls.
 const RAGGED_MOST: f32 = 2.0;
+/// How far the water's edges at the lip may reach into the rock of its banks (plant_life
+/// 10e5c31's `LIP_BANK_OVERLAP_M`), and upstream of it into the banks of the upper river.
+const LIP_BANK_OVERLAP: f32 = 0.55;
+const UPPER_BANK_OVERLAP: f32 = 0.36;
 /// How much wider the curtain spreads by its foot, for each prototype's drop it falls: a sheet
 /// this tall loosens and fans out as it breaks up in the air.
 const SPREAD: f32 = 0.07;
@@ -87,20 +91,6 @@ pub struct ImpactRock {
     pub sunk: f32,
 }
 
-impl ImpactRock {
-    /// The top of it.
-    pub fn top(&self, terrain: &Terrain) -> f32 {
-        let rock = crate::floor::ROCKS[0];
-        terrain.height(self.at.x, self.at.y) - self.sunk + (1.0 - rock.sink) * rock.kind.height * self.scale
-    }
-
-    /// Whether `p` is inside it: within its footprint (the boulder's, unturned) and under its top.
-    fn holds(&self, terrain: &Terrain, p: Vector3<f32>) -> bool {
-        let d = Vector2::new((p.x - self.at.x) / (0.45 * self.scale), (p.z - self.at.y) / (0.36 * self.scale));
-        d.norm_squared() < 1.0 && p.y < self.top(terrain)
-    }
-}
-
 /// The boulders framing the aerated water where the falls land, as the prototype's: where it puts
 /// them across from the cliff line, here as far from where our falls land as its are from where
 /// its own land (3.65 m out); each sunk so only its crest, 18 cm of it, breaks the water - larger,
@@ -120,6 +110,188 @@ pub fn impact_rocks(terrain: &Terrain) -> Vec<ImpactRock> {
             ImpactRock { at, scale, sunk: (ground - place).max(0.0) }
         })
         .collect()
+}
+
+/// What the falling water meets on its way down, as it is drawn: the cliff's face, the ground,
+/// and the boulders at its foot - each as its model's own mesh, not a shape standing in for it.
+/// The curtain rests on them where it reaches them, and the spray bounces off them.
+pub(crate) struct Solids<'a> {
+    terrain: &'a Terrain,
+    boulders: Vec<Boulder>,
+}
+
+/// A boulder at the falls' foot: its model's triangles where it stands, and how far they reach
+/// across the ground.
+struct Boulder {
+    triangles: Vec<[Vector3<f32>; 3]>,
+    low: Vector2<f32>,
+    high: Vector2<f32>,
+}
+
+impl Boulder {
+    /// Its top over (`x`, `z`), if it is there: the highest of its triangles straight above or
+    /// below, and the way that triangle faces (up out of it).
+    fn top(&self, x: f32, z: f32) -> Option<(f32, Vector3<f32>)> {
+        if x < self.low.x || x > self.high.x || z < self.low.y || z > self.high.y {
+            return None;
+        }
+        let mut best: Option<(f32, Vector3<f32>)> = None;
+        for [a, b, c] in &self.triangles {
+            // Where (x, z) is in the triangle seen from above, if it is.
+            let d = (b.x - a.x) * (c.z - a.z) - (c.x - a.x) * (b.z - a.z);
+            if d.abs() < 1e-12 {
+                continue;
+            }
+            let v = ((x - a.x) * (c.z - a.z) - (c.x - a.x) * (z - a.z)) / d;
+            let w = ((b.x - a.x) * (z - a.z) - (x - a.x) * (b.z - a.z)) / d;
+            if v < -1e-5 || w < -1e-5 || v + w > 1.0 + 1e-5 {
+                continue;
+            }
+            let y = a.y + v * (b.y - a.y) + w * (c.y - a.y);
+            if best.is_none_or(|(top, _)| y > top) {
+                let normal = (b - a).cross(&(c - a)).try_normalize(1e-12).unwrap_or(Vector3::y());
+                best = Some((y, if normal.y < 0.0 { -normal } else { normal }));
+            }
+        }
+        best
+    }
+}
+
+/// The triangles of the first mesh in the binary glTF at `path`, in its own space: none if it
+/// cannot be read. (The boulder's file is one node, untransformed, one mesh.)
+fn glb_triangles(path: &str) -> Vec<[Vector3<f32>; 3]> {
+    let read = || -> Option<Vec<[Vector3<f32>; 3]>> {
+        let bytes = std::fs::read(path).ok()?;
+        let length = u32::from_le_bytes(bytes.get(12..16)?.try_into().ok()?) as usize;
+        let json: serde_json::Value = serde_json::from_slice(bytes.get(20..20 + length)?).ok()?;
+        // The binary chunk after the JSON's, past its own length and type.
+        let binary = bytes.get(20 + length + 8..)?;
+        let accessor = |index: &serde_json::Value| -> Option<(&[u8], usize, u64)> {
+            let accessor = &json["accessors"][index.as_u64()? as usize];
+            let view = &json["bufferViews"][accessor["bufferView"].as_u64()? as usize];
+            let start = (view["byteOffset"].as_u64().unwrap_or(0) + accessor["byteOffset"].as_u64().unwrap_or(0)) as usize;
+            Some((binary.get(start..)?, accessor["count"].as_u64()? as usize, accessor["componentType"].as_u64()?))
+        };
+        let mut triangles = Vec::new();
+        for primitive in json["meshes"][0]["primitives"].as_array()? {
+            let (positions, count, _) = accessor(&primitive["attributes"]["POSITION"])?;
+            let float = |k: usize| f32::from_le_bytes(positions[4 * k..4 * k + 4].try_into().unwrap());
+            let vertex = |k: usize| Vector3::new(float(3 * k), float(3 * k + 1), float(3 * k + 2));
+            let (indices, count_indices, kind) = accessor(&primitive["indices"])?;
+            let index = |k: usize| match kind {
+                5121 => indices[k] as usize,
+                5123 => u16::from_le_bytes([indices[2 * k], indices[2 * k + 1]]) as usize,
+                _ => u32::from_le_bytes(indices[4 * k..4 * k + 4].try_into().unwrap()) as usize,
+            };
+            for t in 0..count_indices / 3 {
+                let corners = [index(3 * t), index(3 * t + 1), index(3 * t + 2)];
+                if corners.iter().all(|&k| k < count) {
+                    triangles.push(corners.map(vertex));
+                }
+            }
+        }
+        Some(triangles)
+    };
+    read().unwrap_or_else(|| {
+        Log::warn(format!("Could not read the mesh of {path}: the falls pass through it"));
+        Vec::new()
+    })
+}
+
+impl<'a> Solids<'a> {
+    /// `terrain`'s, with its impact boulders' model read from its file.
+    pub fn new(terrain: &'a Terrain) -> Self {
+        let rock = crate::floor::ROCKS[0];
+        let mesh = glb_triangles(rock.kind.path);
+        let boulders = impact_rocks(terrain)
+            .iter()
+            .map(|r| {
+                // Where its model stands, as the floor puts it: unturned, sunk into the ground.
+                let origin = Vector3::new(r.at.x, terrain.height(r.at.x, r.at.y) - r.sunk - rock.sink * rock.kind.height * r.scale, r.at.y);
+                let triangles: Vec<[Vector3<f32>; 3]> = mesh.iter().map(|t| t.map(|p| origin + p * r.scale)).collect();
+                let (mut low, mut high) = (Vector2::repeat(f32::MAX), Vector2::repeat(f32::MIN));
+                for p in triangles.iter().flatten() {
+                    low = low.inf(&p.xz());
+                    high = high.sup(&p.xz());
+                }
+                Boulder { triangles, low, high }
+            })
+            .collect();
+        Self { terrain, boulders }
+    }
+
+    /// What `p` is in, if anything solid, and the way out of it: the cliff's face, a boulder, or
+    /// the ground.
+    fn inside(&self, p: Vector3<f32>) -> Option<Vector3<f32>> {
+        if let Some(face) = crate::cliff::face_z(self.terrain, p.x, p.y) {
+            if p.z > face && p.z < face + 3.0 {
+                return Some(Vector3::new(0.0, 0.0, -1.0));
+            }
+        }
+        for boulder in &self.boulders {
+            if let Some((top, normal)) = boulder.top(p.x, p.z) {
+                if p.y < top {
+                    return Some(normal);
+                }
+            }
+        }
+        let terrain = self.terrain;
+        if p.y < terrain.height(p.x, p.z) {
+            let e = 0.1;
+            let normal = Vector3::new(
+                terrain.height(p.x - e, p.z) - terrain.height(p.x + e, p.z),
+                2.0 * e,
+                terrain.height(p.x, p.z - e) - terrain.height(p.x, p.z + e),
+            );
+            return Some(normal.normalize());
+        }
+        None
+    }
+
+    /// `p` resting on what it reaches, `skin` clear of it: out in front of the cliff's face,
+    /// over a boulder's top, over the ground - the falling water running over what it meets, not
+    /// through it.
+    /// (`cliff_skin` clear of the cliff's face: less than nothing, that far into it.)
+    fn rest(&self, mut p: Vector3<f32>, skin: f32, cliff_skin: f32) -> Vector3<f32> {
+        if let Some(face) = crate::cliff::face_z(self.terrain, p.x, p.y) {
+            if p.z > face - cliff_skin && p.z < face + 3.0 {
+                p.z = face - cliff_skin;
+            }
+        }
+        for boulder in &self.boulders {
+            if let Some((top, _)) = boulder.top(p.x, p.z) {
+                p.y = p.y.max(top + skin);
+            }
+        }
+        p.y = p.y.max(self.terrain.height(p.x, p.z) + skin);
+        p
+    }
+
+    /// Whether the cliff stands between `from` (out in front of it) and `to`: if so, where the
+    /// way from one to the other enters its rock, carried `overlap` on into it - as plant_life
+    /// 10e5c31 ray-casts its underside against the cliff's mesh, unless that leaves it short of
+    /// `to` by no more than the overlap.
+    fn cliff_along(&self, from: Vector3<f32>, to: Vector3<f32>, overlap: f32) -> Option<Vector3<f32>> {
+        let in_rock = |p: Vector3<f32>| crate::cliff::face_z(self.terrain, p.x, p.y).is_some_and(|face| p.z > face && p.z < face + 3.0);
+        let path = to - from;
+        let length = path.norm();
+        if length < 1e-6 || in_rock(from) {
+            return None;
+        }
+        const STEPS: usize = 48;
+        let entered = (1..=STEPS).map(|k| k as f32 / STEPS as f32).find(|&s| in_rock(from + path * s))?;
+        let (mut outside, mut inside) = (entered - 1.0 / STEPS as f32, entered);
+        for _ in 0..16 {
+            let middle = 0.5 * (outside + inside);
+            if in_rock(from + path * middle) {
+                inside = middle;
+            } else {
+                outside = middle;
+            }
+        }
+        let distance = inside * length;
+        (distance + overlap < length).then(|| from + path * ((distance + overlap) / length))
+    }
 }
 
 /// The waterfall's three parts, and how long it has been falling.
@@ -277,31 +449,13 @@ fn spray_paths(terrain: &Terrain, top: f32, landing: f32, seed: u64) -> SurfaceD
         })
         .collect();
     let gravity = Vector3::new(0.0, -terrain::GRAVITY, 0.0);
-    let rocks = impact_rocks(terrain);
+    let solids = Solids::new(terrain);
     // Half a frame of the prototype's 24 a second.
     let dt = 0.5 / 24.0;
     // What the drop at `p` is in, if anything - water or not - and the way out of it.
     let inside = |p: Vector3<f32>| -> Option<(bool, Vector3<f32>)> {
-        if let Some(face) = crate::cliff::face_z(terrain, p.x, p.y) {
-            if p.z > face && p.z < face + 3.0 {
-                return Some((false, Vector3::new(0.0, 0.0, -1.0)));
-            }
-        }
-        // The boulders at its foot (as the prototype bakes its spray against them).
-        if let Some(rock) = rocks.iter().find(|r| r.holds(terrain, p)) {
-            let out = Vector3::new(p.x - rock.at.x, 0.0, p.z - rock.at.y).try_normalize(1e-6).unwrap_or(Vector3::y());
-            return Some((false, (out + Vector3::y() * 0.8).normalize()));
-        }
-        let ground = terrain.height(p.x, p.z);
-        if p.y < ground {
-            let e = 0.1;
-            let normal = Vector3::new(
-                terrain.height(p.x - e, p.z) - terrain.height(p.x + e, p.z),
-                2.0 * e,
-                terrain.height(p.x, p.z - e) - terrain.height(p.x, p.z + e),
-            )
-            .normalize();
-            return Some((false, normal));
+        if let Some(out) = solids.inside(p) {
+            return Some((false, out));
         }
         if p.y < terrain::RIVER_WATER && terrain.water_depth(p.x, p.z) > 0.0 {
             return Some((true, Vector3::y()));
@@ -425,30 +579,57 @@ pub(crate) fn curtain(terrain: &Terrain, top: f32, bottom: f32, landing: f32, jo
     };
     // How many of the prototype's drops this one falls: its edges fray as far, for its height.
     let scale = (top - bottom) / PROTOTYPE_DROP;
+    // The water's edges at the lip: across the wet shoreline and buried in the rock of both banks,
+    // a little past where the rock's crown rises out of the water (plant_life 10e5c31's
+    // `lip_bank_edge`) - the visible water edge in contact with the rock at the lip.
+    let lip_bank_edge = |shore: f32, direction: f32| {
+        for step in 1..=25 {
+            let offset = LIP_BANK_OVERLAP * step as f32 / 25.0;
+            if terrain.lip_rock(shore + direction * offset).0 >= top + 0.08 {
+                return shore + direction * (offset + 0.10).max(0.36);
+            }
+        }
+        shore + direction * LIP_BANK_OVERLAP
+    };
+    let lip_edges = {
+        let (left, right) = terrain.upper_shores(0.0);
+        (lip_bank_edge(left, -1.0), lip_bank_edge(right, 1.0))
+    };
     let shores: Vec<(f32, f32)> = (0..=approach)
         .map(|k| {
             let distance = terrain::JOIN_DISTANCE * (approach - k) as f32 / approach as f32;
             let (left, right) = terrain.upper_shores(distance);
-            // Cover the shallow strip between the sampled shoreline and the rendered bank.
-            // Bury the last few centimeters into the bank, fading the overlap to zero at the lip.
-            let overlap = 0.36 * (distance / 0.45).clamp(0.0, 1.0);
+            if k == 0 {
+                // Where it joins the upper river: that river's own edges.
+                return (left, right);
+            }
+            // Cover the shallow strip between the sampled shoreline and the rendered bank,
+            // burying the last few centimeters into it; blending to the lip's edges over the
+            // last 0.7 m (plant_life 10e5c31's `upper_mesh_section`).
             let bury = |shore: f32, direction: f32| {
                 for step in 1..=8 {
-                    let x = shore + direction * overlap * step as f32 / 8.0;
+                    let x = shore + direction * UPPER_BANK_OVERLAP * step as f32 / 8.0;
                     if terrain.upper_bed(x, terrain::cliff_z(x) + distance) > top + 0.045 {
                         return x;
                     }
                 }
-                shore + direction * overlap
+                shore + direction * UPPER_BANK_OVERLAP
             };
-            if k == 0 || k == approach {
-                (left, right)
-            } else {
-                (bury(left, -1.0), bury(right, 1.0))
-            }
+            let blend = (distance / 0.70).clamp(0.0, 1.0);
+            let blend = blend * blend * (3.0 - 2.0 * blend);
+            let (left, right) = (bury(left, -1.0), bury(right, 1.0));
+            (lip_edges.0 + (left - lip_edges.0) * blend, lip_edges.1 + (right - lip_edges.1) * blend)
         })
         .collect();
-    let lip_z = |u: f32| terrain::cliff_z(terrain::FALL_X + (u - 0.5) * terrain::FALL_WIDTH);
+    // Where each column leaves the lip, across it between those edges; and how far that is from
+    // where it would fall on its own - an overlap held through the crest, tapering away downstream
+    // (plant_life 10e5c31's `falling_bank_offset`).
+    let lip_x = |u: f32| lip_edges.0 + (lip_edges.1 - lip_edges.0) * u;
+    let bank_offset = |u: f32, t: f32| {
+        let fade = ((0.55 - t) / 0.44).clamp(0.0, 1.0);
+        (lip_x(u) - (terrain::FALL_X + (u - 0.5) * terrain::FALL_WIDTH)) * fade * fade * (3.0 - 2.0 * fade)
+    };
+    let lip_z = |u: f32| terrain::cliff_z(lip_x(u));
     let launch_speed = |u: f32| (lip_z(u) - landing + terrain::curtain_bow(u)) / fall_time;
     let join_at = |u: f32| join[0].lerp(&join[1], u);
     let shore_at = |x: f32, distance: f32| Vector3::new(x, top, terrain::cliff_z(x) + distance);
@@ -479,7 +660,7 @@ pub(crate) fn curtain(terrain: &Terrain, top: f32, bottom: f32, landing: f32, jo
         // (Ragged by at most twice the prototype's: by the full 3.5 its drop is to this one's, its
         // outermost columns swung across one another.)
         across += scale.min(RAGGED_MOST) * edge * t * (0.075 * (33.0 * t + 8.0 * u).sin() + 0.045 * (75.0 * t - 18.0 * u).sin());
-        let x = terrain::FALL_X + across;
+        let x = terrain::FALL_X + across + bank_offset(u, t);
         let ridge = 0.049 * (43.0 * u + 7.0 * t + 2.0 * (6.0 * t + 9.0 * u).sin()).sin()
             + 0.025 * (107.0 * u - 15.0 * t + 3.0 * (19.0 * u + t * 4.0).sin()).sin()
             + 0.105 * (16.0 * u + 8.0 * t).sin();
@@ -495,8 +676,10 @@ pub(crate) fn curtain(terrain: &Terrain, top: f32, bottom: f32, landing: f32, jo
     // The lip's rock under each column, and how deep the water is over it: the full depth the
     // drop carries over the edge (plant_life 3a2013a's `lip_bed` and `lip_depths`).
     let rocks: Vec<(f32, f32)> = (0..=columns).map(|i| terrain.lip_rock(place(i as f32 / columns as f32, 0.0).x)).collect();
+    let lip_depths: Vec<f32> = rocks.iter().map(|(height, _)| (top - height).max(0.0)).collect();
     let mut points = Vec::with_capacity(2 * layer);
     let west = place(0.0, -(approach as f32)).x;
+    let solids = Solids::new(terrain);
     for back in [false, true] {
         let mut along = vec![0.0f32; stride];
         for j in 0..=rows {
@@ -535,20 +718,26 @@ pub(crate) fn curtain(terrain: &Terrain, top: f32, bottom: f32, landing: f32, jo
                         let inward = Vector3::new(0.0, along.z, -along.y).try_normalize(1e-9).unwrap_or(Vector3::z());
                         // (Toward the cliff.)
                         let inward = if inward.z - inward.y < 0.0 { -inward } else { inward };
-                        let depth = top - rock_height;
-                        let thickness = falling_thickness(depth, t);
-                        let mut back = front + inward * thickness;
-                        back.z = back.z.min(rock_z);
-                        // The underside tucked in under the falling edges, so each flank shows a
-                        // rounded shoulder from the side (plant_life fd335b4) - by the strand's
-                        // thickness: there the prototype's bed has pinched out to nothing, where
-                        // this upper river is still a meter deep at its banks, and as much tuck
-                        // as that took the underside's last columns across one another.
+                        let thickness = falling_thickness(&lip_depths, i, t, launch_speed(u), terrain::GRAVITY * elapsed);
+                        let back = front + inward * thickness;
+                        // Stopped against the cliff along its section, a little into it, so
+                        // neither leaves a slit where they meet (plant_life 10e5c31).
+                        let mut back = solids.cliff_along(front, back, 0.012).unwrap_or(back);
+                        // The underside's shoulders rounded, the front lip kept (plant_life
+                        // 798025a). (After the cliff stops it, where plant_life tucks it first: the
+                        // cliff's rough face stopped some edge columns short of their tuck and not
+                        // their neighbours, and they crossed.)
                         let across = 2.0 * u - 1.0;
-                        let strand = falling_thickness(0.0, t);
-                        back.x -= across.powi(9) * 0.40 * (strand - 0.018) * (t / 0.13).clamp(0.0, 1.0);
+                        back.x -= across.powi(9) * 0.12 * ((thickness - 0.018) / 0.60).clamp(0.0, 1.0);
                         back
                     };
+                }
+                // Falling, resting on what it reaches - a boulder at its foot, the ground, the
+                // cliff - rather than passing into it: its face a film's thickness over it, its
+                // underside closer - and against the cliff, as set above, no more than its
+                // overlap into it (where its edge leaves the lip already in the bank's rock).
+                if r > 0.0 {
+                    at = if back { solids.rest(at, 0.012, -0.012) } else { solids.rest(at, 0.035, 0.035) };
                 }
                 // Clear on the level water and over the crest, aerating within half its fall.
                 let fraction = (t / 0.47).clamp(0.0, 1.0);
@@ -596,16 +785,24 @@ pub(crate) fn curtain(terrain: &Terrain, top: f32, bottom: f32, landing: f32, jo
     (points, triangles)
 }
 
-/// How thick the falling water is, `t` of the way through its fall, with `depth` over the lip
-/// where it left (plant_life fd335b4's `falling_thickness`): the depth stretched thinner as it
-/// speeds up - but where the bed pinches out at the banks, once airborne, surface tension gathers
-/// the edges into thicker strands down both flanks.
-pub fn falling_thickness(depth: f32, t: f32) -> f32 {
-    let stretched = depth.max(0.0) / (1.0 + 16.0 * t * t).sqrt();
-    let growth = (t / 0.13).clamp(0.0, 1.0);
-    let growth = growth * growth * (3.0 - 2.0 * growth);
-    let edge = 0.018 + growth * (0.125 + 0.055 * (PI * t).sin());
-    stretched.max(edge)
+/// How thick column `column` of the falling water is, `t` of the way through its fall, leaving the
+/// lip at `launch` m/s and falling at `falling` m/s by then, with `depths` over the lip across it
+/// (plant_life 10e5c31's `falling_thickness`). At the lip, the depth over its rock; once
+/// airborne the flanks widen, taking their depth from further in (so each side spans the falling
+/// body rather than tapering to a thin edge); and the flow kept as it speeds up, the strip
+/// thinning as its speed grows.
+pub fn falling_thickness(depths: &[f32], column: usize, t: f32, launch: f32, falling: f32) -> f32 {
+    let toward_center = (t / 0.14).clamp(0.0, 1.0);
+    let toward_center = toward_center * toward_center * (3.0 - 2.0 * toward_center);
+    let columns = depths.len() - 1;
+    let middle = columns as f32 / 2.0;
+    let across = (column as f32 - middle) / middle;
+    let sample = column as f32 - across.powi(7) * middle * 0.46 * toward_center;
+    let first = (sample as usize).min(columns - 1);
+    let weight = sample - first as f32;
+    let depth = depths[first] * (1.0 - weight) + depths[first + 1] * weight;
+    let speed = launch.hypot(falling);
+    (depth * launch / speed.max(1e-6)).max(0.018)
 }
 
 /// The whitewater scattered downstream (east) of where the curtain lands at `landing`, as the
@@ -779,13 +976,40 @@ mod tests {
     }
 
     #[test]
-    fn falling_water_keeps_strands_down_its_flanks() {
-        // Over the middle, the depth over the lip, thinning as it falls.
-        assert!((falling_thickness(2.0, 0.0) - 2.0).abs() < 1e-6);
-        assert!(falling_thickness(2.0, 0.5) < falling_thickness(2.0, 0.2));
-        // At the banks, nothing over the lip: a film at first, then a strand 12.5 to 18 cm thick.
-        assert!((falling_thickness(0.0, 0.0) - 0.018).abs() < 1e-6);
-        assert!((falling_thickness(0.0, 0.5) - 0.198).abs() < 1e-3);
+    fn the_curtain_rests_on_what_it_meets() {
+        let terrain = Terrain::new(crate::game::SEED);
+        let upper = terrain.channels.iter().find(|c| c.falls).expect("an upper river");
+        let top = upper.water(upper.points.len() - 1);
+        let landing = terrain::cliff_z(terrain::FALL_X) - terrain::landing_out();
+        let (left, right) = terrain.upper_shores(terrain::JOIN_DISTANCE);
+        let join = [left, right].map(|x| Vector3::new(x, top, terrain::cliff_z(x) + terrain::JOIN_DISTANCE));
+        let (points, _) = curtain(&terrain, top, terrain::RIVER_WATER + 0.026, landing, join);
+        let solids = Solids::new(&terrain);
+        assert!(solids.boulders.iter().all(|b| b.triangles.len() > 100), "the boulders' mesh is read");
+        // (Its underside may reach 1.2 cm into the cliff where it meets it, leaving no slit.)
+        let into_cliff = |p: Vector3<f32>| crate::cliff::face_z(&terrain, p.x, p.y).map_or(0.0, |face| p.z - face);
+        let inside: Vec<_> = points
+            .iter()
+            .filter(|p| p.falling && solids.inside(p.position).is_some())
+            .filter(|p| solids.inside(p.position - Vector3::z() * 0.0125).is_some() || into_cliff(p.position) <= 0.0)
+            .map(|p| p.position)
+            .collect();
+        assert!(inside.is_empty(), "{} of the falling curtain inside rock or ground, e.g. {:?}", inside.len(), &inside[..inside.len().min(4)]);
+        // And it meets the western boulder: some of it lies on its top.
+        let on = points.iter().filter(|p| p.falling && solids.boulders.iter().any(|b| b.top(p.position.x, p.position.z).is_some_and(|(t, _)| (p.position.y - t) < 0.05 && p.position.y > t))).count();
+        assert!(on > 0, "none of it on a boulder");
+    }
+
+    #[test]
+    fn falling_water_widens_its_flanks_and_thins_as_it_speeds_up() {
+        // A trough 2 m deep in the middle, nothing over the rock at its banks.
+        let depths: Vec<f32> = (0..=96).map(|i| 2.0 * (1.0 - ((i as f32 - 48.0) / 48.0).powi(2))).collect();
+        // At the lip, the depth over its rock; then thinning as it speeds up, keeping its flow.
+        assert!((falling_thickness(&depths, 48, 0.0, 1.7, 0.0) - 2.0).abs() < 1e-6);
+        assert!((falling_thickness(&depths, 48, 0.5, 1.7, 1.7) - 2.0 / 2f32.sqrt()).abs() < 1e-5);
+        // At the bank, a film at the lip; once airborne, as deep as water further in.
+        assert!((falling_thickness(&depths, 0, 0.0, 1.7, 0.0) - 0.018).abs() < 1e-6);
+        assert!(falling_thickness(&depths, 0, 0.3, 1.7, 0.0) > 0.8);
     }
 
     #[test]

@@ -142,6 +142,12 @@ impl Wind {
         self.strength
     }
 
+    /// The way the wind blows now, over the whole forest (gusts' eddies aside): a unit vector
+    /// along x and z.
+    pub fn direction(&self) -> Vector2<f32> {
+        self.direction
+    }
+
     /// The push of the wind at `x`, `z`, along x and z: its length is about 0 in still air, up
     /// to about 1.5 in the strongest gust, and averages near a half, the wind the models' bake
     /// was made for.

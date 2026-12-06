@@ -58,6 +58,187 @@ use fyrox::{
 use std::collections::HashMap;
 
 const SHADER: &str = include_str!("water.shader");
+/// How far plant_life's wind-ripple map repeats, in meters (b2c5f12's `TILE_METERS`).
+const RIPPLE_TILE: f32 = 14.0;
+/// How strongly plant_life's normal map bends the light (its "Strength").
+const RIPPLE_STRENGTH: f32 = 1.25;
+
+/// The wind's ripples on Fern River, as plant_life b2c5f12's `ripple_normals` makes them, but as
+/// waves the shader sums rather than a map sampled (a map so fine needs its mipmaps, and a sum
+/// can let each wave go as it gets too fine to see): long crests across the river, four waves
+/// at each of four frequencies a tile, and a weaker set four times as fine crossing them, each
+/// swelling and fading along a slow beat. Each wave: its wavevector over the world's x and z in
+/// radians a meter, its height (bent as strongly as plant_life's map bends it), and its phase;
+/// and the beats' phases, four to a vector.
+///
+/// (plant_life's tile lies along Blender's x, which is downstream - the world's east, -x - and
+/// its y across the river, the world's north, +z.)
+pub fn wind_ripples(random: &mut crate::random::Random) -> (Vec<Vector4<f32>>, Vec<Vector4<f32>>) {
+    let radians = std::f32::consts::TAU / RIPPLE_TILE;
+    let (mut waves, mut turns) = (Vec::with_capacity(32), Vec::with_capacity(32));
+    for (frequencies, amplitude) in [([3, 7, 11, 15], 0.045f32), ([18, 24, 32, 44], 0.010)] {
+        for frequency in frequencies {
+            for _ in 0..4 {
+                // numpy's `integers(low, high)`: from `low` up to, not including, `high`.
+                let (low, high) = (-(2.max(frequency / 3)), 3.max(frequency / 3 + 1));
+                let across = low + (random.unit() * (high - low) as f32) as i32;
+                let across = across.min(high - 1);
+                let phase = random.between(0.0, std::f32::consts::TAU);
+                turns.push(random.between(0.0, std::f32::consts::TAU));
+                let height = RIPPLE_STRENGTH * amplitude / (4.0 + frequency as f32 * 0.15);
+                waves.push(Vector4::new(-(frequency as f32) * radians, across as f32 * radians, height, phase));
+            }
+        }
+    }
+    let turns = turns.chunks(4).map(|t| Vector4::new(t[0], t[1], t[2], t[3])).collect();
+    (waves, turns)
+}
+
+/// How far apart the wind is sampled over the water, in meters, and how many samples a side:
+/// the gusts are some 26 m across (see `wind.rs`), their eddies a third of that.
+const WIND_GRID_STEP: f32 = 8.0;
+const WIND_GRID: usize = 13;
+/// How far the eye goes before the ripples turn about a new middle: they turn with the wind
+/// about one point, and the further from it, the faster a turn sweeps them across the water.
+const RIPPLE_PIVOT_REACH: f32 = 16.0;
+/// How long the longer waves take to build or die down to what the wind is doing, in seconds;
+/// the fine ripples answer each gust at once.
+const LONG_WAVES_SETTLE: f32 = 6.0;
+/// How fast Fern River carries its ripples downstream, about, along x and z (plant_life b2c5f12
+/// drifts its map at much this).
+const RIPPLE_CURRENT: Vector2<f32> = Vector2::new(-0.54, 0.0);
+
+/// How the wind's ripples lie on a water (the shader's `windRippleMode`): in place of its own
+/// waves (Fern River, as plant_life's; still water, whose own waves were the only wind it had),
+/// or over them (the upper river, whose own are its current's).
+const RIPPLES_INSTEAD: f32 = 1.0;
+const RIPPLES_OVER: f32 = 2.0;
+
+/// How much the wind roughens the water, against the wind plant_life's ripples were made for
+/// (a push of a half, 4 m/s): none to speak of under about 1 m/s (glassy, Beaufort 0), rising
+/// with the wind from there (ripples, then wavelets), at most twice as much; a little always,
+/// from the current.
+fn ripple_response(push: f32) -> f32 {
+    let speed = push * crate::hud::METERS_PER_SECOND;
+    let rising = ((speed - 0.8) / 1.6).clamp(0.0, 1.0);
+    (rising * rising * (3.0 - 2.0 * rising) * speed / 4.0).clamp(0.0, 2.0).max(0.12)
+}
+
+/// Fern River's wind ripples (see [`wind_ripples`]) answering the wind: turned so their crests
+/// lie across it, each running downwind at its own speed - the speed of a wave so long on water
+/// so deep, gravity's and surface tension's (longer waves faster) - and carried downstream; the
+/// fine ones as high as the wind where they are now, gust by gust, the long ones building and
+/// dying down more slowly, with the wind over the water about the eye. One set to a kind of
+/// water, each carried by its own current: Fern River's, the upper river's, the still water's.
+#[derive(Debug, Default, PartialEq)]
+struct WindRipples {
+    /// The waters it lies on, how (see [`RIPPLES_INSTEAD`]), how fast they carry it along x and
+    /// z, and how deep they are, about (the longer waves feel the bed).
+    materials: Vec<MaterialResource>,
+    mode: f32,
+    current: Vector2<f32>,
+    depth: f32,
+    /// Each wave's wavevector as plant_life makes it (its crests across -x, which the wind is
+    /// turned to), height, phase about the pivot, and its beat's phase.
+    waves: Vec<(Vector2<f32>, f32, f32, f32)>,
+    /// Where they turn about, along x and z.
+    pivot: Vector2<f32>,
+    /// How high the long waves stand, against plant_life's.
+    long: f32,
+}
+
+impl WindRipples {
+    fn new(random: &mut crate::random::Random, materials: Vec<MaterialResource>, mode: f32, current: Vector2<f32>, depth: f32) -> Self {
+        let (waves, turns) = wind_ripples(random);
+        let turns: Vec<f32> = turns.iter().flat_map(|t| [t.x, t.y, t.z, t.w]).collect();
+        let waves = waves.iter().zip(turns).map(|(w, turn)| (Vector2::new(w.x, w.y), w.z, w.w, turn)).collect();
+        let mut ripples = Self { materials, mode, current, depth, waves, pivot: Vector2::zeros(), long: ripple_response(0.5) };
+        ripples.blow(-Vector2::x(), &WindGrid::still(), Vector3::zeros(), 0.0);
+        ripples
+    }
+
+    /// The beat's wavevector, as plant_life's (`sin(2x - y)` over its tile).
+    fn beat() -> Vector2<f32> {
+        Vector2::new(-2.0, -1.0) * (std::f32::consts::TAU / RIPPLE_TILE)
+    }
+
+    /// How fast a wave `k` radians a meter long turns over, in radians a second.
+    fn frequency(k: f32, depth: f32) -> f32 {
+        ((crate::terrain::GRAVITY * k + 7.3e-5 * k * k * k) * (k * depth).tanh()).sqrt()
+    }
+
+    /// Moves them on by `dt` seconds in the wind blowing `way` (along x and z) and as strong as
+    /// `grid` has it, the eye at `eye`; sets them in their waters.
+    fn blow(&mut self, way: Vector2<f32>, grid: &WindGrid, eye: Vector3<f32>, dt: f32) {
+        // Turned from blowing along -x to the wind's way.
+        let turn = |v: Vector2<f32>| Vector2::new(-v.x * way.x + v.y * way.y, -v.x * way.y - v.y * way.x);
+        // A new middle to turn about, if the eye has gone far from it: the same waves, their
+        // phases taken about it.
+        let eye2 = eye.xz();
+        let rebase = if (eye2 - self.pivot).norm() > RIPPLE_PIVOT_REACH { eye2 - self.pivot } else { Vector2::zeros() };
+        self.pivot += rebase;
+        let beat = turn(Self::beat());
+        let mut waves = Vec::with_capacity(self.waves.len());
+        let mut turns = Vec::with_capacity(self.waves.len());
+        for (k0, height, phase, beat_phase) in &mut self.waves {
+            let k = turn(*k0);
+            let length = k.norm();
+            let omega = Self::frequency(length, self.depth);
+            // (Its beat runs with the wave's group, at its group speed.)
+            let group = (Self::frequency(length * 1.01, self.depth) - Self::frequency(length * 0.99, self.depth)) / (0.02 * length);
+            *phase = (*phase + k.dot(&rebase) - (omega + k.dot(&self.current)) * dt).rem_euclid(std::f32::consts::TAU);
+            *beat_phase = (*beat_phase + beat.dot(&rebase) - beat.dot(&(k / length * group + self.current)) * dt).rem_euclid(std::f32::consts::TAU);
+            waves.push(Vector4::new(k.x, k.y, *height, *phase));
+            turns.push(*beat_phase);
+        }
+        self.long += (grid.mean - self.long) * (1.0 - (-dt / LONG_WAVES_SETTLE).exp());
+        let turns = pack(&turns);
+        let samples = pack(&grid.samples);
+        for material in &self.materials {
+            let mut material = material.data_ref();
+            material.set_property("windRippleMode", self.mode);
+            material.set_property("windRipples", waves.clone());
+            material.set_property("windRippleTurns", turns.clone());
+            material.set_property("windPivot", Vector4::new(self.pivot.x, self.pivot.y, beat.x, beat.y));
+            material.set_property("windGrid", samples.clone());
+            material.set_property("windGridFrame", Vector4::new(grid.origin.x, grid.origin.y, WIND_GRID_STEP, self.long));
+        }
+    }
+}
+
+/// Values four to a vector, as the shader takes arrays.
+fn pack(values: &[f32]) -> Vec<Vector4<f32>> {
+    values.chunks(4).map(|c| Vector4::new(c[0], *c.get(1).unwrap_or(&0.0), *c.get(2).unwrap_or(&0.0), *c.get(3).unwrap_or(&0.0))).collect()
+}
+
+/// The wind over the water about the eye, on a grid fixed to the world (so that it does not swim
+/// as the eye moves), as much as it roughens the water: its corner, its samples row by row
+/// (along x), and their mean.
+#[derive(Debug)]
+struct WindGrid {
+    origin: Vector2<f32>,
+    samples: Vec<f32>,
+    mean: f32,
+}
+
+impl WindGrid {
+    fn new(wind: Option<&crate::wind::Wind>, eye: Vector3<f32>) -> Self {
+        let origin = (eye.xz() / WIND_GRID_STEP).map(f32::floor) * WIND_GRID_STEP - Vector2::repeat(WIND_GRID_STEP * (WIND_GRID / 2) as f32);
+        let samples: Vec<f32> = (0..WIND_GRID * WIND_GRID)
+            .map(|n| {
+                let at = origin + Vector2::new((n % WIND_GRID) as f32, (n / WIND_GRID) as f32) * WIND_GRID_STEP;
+                ripple_response(wind.map_or(0.0, |w| w.at(at.x, at.y).norm()))
+            })
+            .collect();
+        let mean = samples.iter().sum::<f32>() / samples.len() as f32;
+        Self { origin, samples, mean }
+    }
+
+    /// Still air everywhere.
+    fn still() -> Self {
+        Self::new(None, Vector3::zeros())
+    }
+}
 /// How many times a second the ripples' own slow roll turns over, under the flow that carries
 /// them: as the Birch Glade's river and stream.
 const RIVER_ROLL: f32 = 0.23;
@@ -294,6 +475,8 @@ pub struct Water {
     /// Each channel's water surface, as laid and joined, triangle by triangle: its corners,
     /// and their flow coordinates (meters downstream, and across) - for the bed's gravel.
     pub surfaces: Vec<Vec<([Vector3<f32>; 3], [Vector2<f32>; 3])>>,
+    /// The wind's ripples, a set to each kind of water: Fern River, the upper river, still water.
+    ripples: Vec<WindRipples>,
 }
 
 impl Water {
@@ -310,6 +493,7 @@ impl Water {
         let mut ribbons = Vec::new();
         let mut surfaces = Vec::new();
         let mut junctions = Vec::new();
+        let (mut upper_materials, mut still_materials) = (Vec::new(), Vec::new());
         let river_material = water_material(&shader, RIVER_REFLECTION);
         let pools: Vec<(&Basin, Surface)> = terrain.basins.iter().map(|b| (b, basin(b))).collect();
         let mut pool_joins: Vec<Option<Vector4<f32>>> = vec![None; pools.len()];
@@ -353,6 +537,7 @@ impl Water {
                 // water, and its falls', coloured as plant_life's (`upper_water_tint`).
                 material.data_ref().set_property("shoreRipple", 1.0f32);
                 material.data_ref().set_property("depthTint", 1.0f32);
+                upper_materials.push(material.clone());
                 if let Some(&join) = channel.distances.last().filter(|_| channel.falls) {
                     material.data_ref().set_property("upperJoinDistance", join);
                 }
@@ -383,6 +568,7 @@ impl Water {
                 material.set_property("confluences", joined.iter().copied().collect::<Vec<_>>());
             }
             surface.build(scene, pool.name, &material);
+            still_materials.push(material.clone());
             ribbons.push(Ribbon::new(surface, material, roll));
             surfaces.push(surface.corners());
         }
@@ -405,6 +591,7 @@ impl Water {
             }
             Log::info(format!("Water: spill-level pools, {:.0} m² of them", spilled.area()));
             spilled.build(scene, "Spill-level pools", &material);
+            still_materials.push(material.clone());
             ribbons.push(Ribbon::new(&spilled, material, POND_ROLL));
         }
         // The river is told of every junction (the shader takes eight).
@@ -412,6 +599,19 @@ impl Water {
         river_material.data_ref().set_property("extinction", FRESHWATER);
         // Fern River's water coloured as plant_life's (its "Water depth tint").
         river_material.data_ref().set_property("depthTint", 2.0f32);
+        // And its surface broken by the wind's ripples (plant_life b2c5f12), as the wind blows;
+        // and the upper river's, carried toward the lip, and the still water's - each its own
+        // set, so they do not ripple alike.
+        let mut ripples = vec![WindRipples::new(&mut crate::random::Random(0x5eed_f00d_0b2c_5f12), vec![river_material.clone()], RIPPLES_INSTEAD, RIPPLE_CURRENT, 2.0)];
+        if !upper_materials.is_empty() {
+            // (Running south to the lip, at its speed in the middle of its wide reach.)
+            let (center, _, depth, _) = crate::terrain::upper_reach(10.0);
+            let speed = crate::terrain::upper_current(center, crate::terrain::cliff_z(center) + 10.0);
+            ripples.push(WindRipples::new(&mut crate::random::Random(0x0b2c_5f12_0000_0001), upper_materials, RIPPLES_OVER, Vector2::new(0.0, -speed), depth));
+        }
+        if !still_materials.is_empty() {
+            ripples.push(WindRipples::new(&mut crate::random::Random(0x0b2c_5f12_0000_0002), still_materials, RIPPLES_INSTEAD, Vector2::zeros(), 1.0));
+        }
         if terrain.channels.iter().any(|channel| channel.falls) {
             use crate::terrain::{FALL_WIDTH, FALL_X, RIVER_WATER, cliff_z, curtain_bow, landing_out};
             let landing = cliff_z(FALL_X) - landing_out() - curtain_bow(0.5);
@@ -437,13 +637,16 @@ impl Water {
                 let mut material = ribbon.material.data_ref();
                 material.set_property("fallsFrame", frame);
                 material.set_property("lipDepth", lip_depth);
+                // How much faster it falls than it left the lip, by the end of its fall: its
+                // thickness kept in proportion (plant_life 10e5c31).
+                material.set_property("fallsLaunch", crate::terrain::GRAVITY * crate::terrain::fall_time() / crate::terrain::launch_speed());
                 material.set_property("fallsSpread", spread);
                 material.set_property("mistMin", low);
                 material.set_property("mistMax", high);
                 material.set_property("mistDensity", crate::falls::MIST_DENSITY);
             }
         }
-        Self { ribbons, elapsed: 0.0, rings: 0.0, rain_clock: 0.0, surfaces }
+        Self { ribbons, elapsed: 0.0, rings: 0.0, rain_clock: 0.0, surfaces, ripples }
     }
 
     /// Notes which of the things lying within `bounds` (each one's least corner and most) stand
@@ -469,6 +672,19 @@ impl Water {
             let mut material = ribbon.material.data_ref();
             material.set_property("mistTime", time);
             material.set_property("mistLight", Vector3::new(lit.x, lit.y, lit.z));
+        }
+    }
+
+    /// Fern River's ripples moved on by `dt` seconds in the `wind` (none: still air), the eye at
+    /// `eye`.
+    pub fn blow(&mut self, wind: Option<&crate::wind::Wind>, eye: Vector3<f32>, dt: f32) {
+        if self.ripples.is_empty() {
+            return;
+        }
+        let way = wind.map_or(-Vector2::x(), |w| w.direction());
+        let grid = WindGrid::new(wind, eye);
+        for ripples in &mut self.ripples {
+            ripples.blow(way, &grid, eye, dt);
         }
     }
 
@@ -1150,6 +1366,64 @@ fn join(tributary: &Surface, receiving: &Surface) -> Option<(Surface, Vector3<f3
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_wind_ripples_answer_the_wind() {
+        // Still air: glassy but for the current's little; plant_life's wind: plant_life's
+        // ripples; a strong gust: higher, but not past twice.
+        assert!((ripple_response(0.0) - 0.12).abs() < 1e-6);
+        assert!((ripple_response(0.5) - 1.0).abs() < 1e-6);
+        assert!(ripple_response(1.0) > 1.5 && ripple_response(5.0) <= 2.0);
+        // Longer waves run faster, as on deep water; the finest (under 1.7 cm, past the slowest) faster again (surface
+        // tension).
+        let speed = |k: f32| WindRipples::frequency(k, 2.0) / k;
+        assert!(speed(1.3) > speed(5.0) && speed(5.0) > speed(15.0) && speed(2000.0) > speed(363.0));
+
+        let material = MaterialResource::new_ok(Uuid::new_v4(), ResourceKind::Embedded, Material::default());
+        let mut ripples = WindRipples::new(&mut crate::random::Random(7), vec![material], RIPPLES_INSTEAD, RIPPLE_CURRENT, 2.0);
+        let wind = crate::wind::Wind::new(3);
+        let height_at = |r: &WindRipples, p: Vector2<f32>, way: Vector2<f32>| {
+            r.waves.iter().map(|(k0, h, phase, _)| {
+                let k = Vector2::new(-k0.x * way.x + k0.y * way.y, -k0.x * way.y - k0.y * way.x);
+                h * (k.dot(&(p - r.pivot)) + phase).sin()
+            }).sum::<f32>()
+        };
+        let eye = Vector3::new(5.0, 0.0, 5.0);
+        ripples.blow(wind.direction(), &WindGrid::new(Some(&wind), eye), eye, 0.0);
+        let way = wind.direction();
+        // Each wave runs along the wind, give or take its crossing angle.
+        for (k0, ..) in &ripples.waves {
+            let k = Vector2::new(-k0.x * way.x + k0.y * way.y, -k0.x * way.y - k0.y * way.x);
+            assert!(k.normalize().dot(&way) > 0.5, "{k:?} against the wind {way:?}");
+        }
+        // The eye going far off turns them about a new middle, and the water does not move.
+        let p = Vector2::new(12.0, -3.0);
+        let before = height_at(&ripples, p, way);
+        let eye = Vector3::new(60.0, 0.0, 40.0);
+        ripples.blow(wind.direction(), &WindGrid::new(Some(&wind), eye), eye, 0.0);
+        assert!((ripples.pivot - Vector2::new(60.0, 40.0)).norm() < 1e-4);
+        assert!((height_at(&ripples, p, way) - before).abs() < 1e-3, "{before} became {}", height_at(&ripples, p, way));
+    }
+
+    #[test]
+    fn the_wind_ripples_repeat_over_plant_lifes_tile_with_crests_across_the_river() {
+        let (waves, turns) = wind_ripples(&mut crate::random::Random(7));
+        assert_eq!((waves.len(), turns.len()), (32, 8));
+        let radians = std::f32::consts::TAU / RIPPLE_TILE;
+        let mut square = 0.0;
+        for wave in &waves {
+            // Whole waves over the tile both ways, so the drift can wrap at it.
+            for k in [wave.x, wave.y] {
+                assert!((k / radians - (k / radians).round()).abs() < 1e-4, "{wave:?}");
+            }
+            // Running down the river (along x) more than across it: crests across it.
+            assert!(wave.x < 0.0 && wave.y.abs() <= -wave.x, "{wave:?}");
+            square += 0.5 * 0.5576 * (wave.z * wave.xy().norm()).powi(2);
+        }
+        // Gentle wind ripples: slopes of a few degrees.
+        let slope = f32::sqrt(square).atan().to_degrees();
+        assert!((2.0..12.0).contains(&slope), "{slope}° of slope");
+    }
 
     /// Whether `point` is under the `surface`.
     fn covered(surface: &Surface, point: Vector2<f32>) -> bool {

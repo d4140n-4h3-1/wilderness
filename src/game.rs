@@ -1035,6 +1035,8 @@ impl Plugin for Wilderness {
             rain: if self.weather_now() == crate::weather::Kind::Rain { 1.0 } else { 0.0 },
         };
         self.water.update(scene, &lights, eye, wading, ctx.dt);
+        // Fern River's ripples in the wind (none, when it is stilled).
+        self.water.blow(self.wind.as_ref().filter(|_| wind_blows()), eye, ctx.dt);
         // Under the water, if the eye has gone under.
         if let Some(terrain) = &self.terrain {
             let level = terrain.water_at(eye.x, eye.z).map(|(level, _)| level);
