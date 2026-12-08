@@ -967,6 +967,17 @@ impl Plugin for Wilderness {
     }
 
     fn update(&mut self, ctx: &mut PluginContext) -> GameResult {
+        // The console open, the world stands still: the scene paused (physics, sounds,
+        // particles), and the clock, weather, wind and water left where they were. Only the
+        // console's caret goes on blinking.
+        let paused = self.console.is_open();
+        if let Ok(scene) = ctx.scenes.try_get_mut(self.scene) {
+            scene.set_paused(paused);
+        }
+        if paused {
+            self.console.update(ctx.user_interfaces.first_mut(), ctx.dt);
+            return Ok(());
+        }
         self.pass_time(ctx);
         if !self.plant_when_loaded(ctx) {
             return Ok(());
